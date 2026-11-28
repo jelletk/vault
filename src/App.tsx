@@ -10,8 +10,11 @@ import { describeIncomplete, describeSyncError, type SyncNotice } from './sync/m
 import { buildLinkIndex } from './sync/links';
 import { summarize } from './sync/paths';
 import type { ContentRecord, SyncStats, TreeNode } from './sync/types';
-import { driveUrl, listFolder, noteTitle, parseRoute, screenTitle, splitPrefix, urlFor, type Route } from './nav';
+import { driveUrl, listFolder, noteTitle, parseRoute, screenTitle, splitPrefix, tabOf, urlFor, type Route, type Tab } from './nav';
 import { previewOf, renderMarkdown, splitFrontmatter } from './markdown';
+import { defaultFavorites, favoriteNotes, loadFavorites, recentNotes, saveFavorites, toggleFavorite } from './lists';
+import { Back, FolderIcon, StarIcon, Tile, fmtDate } from './ui';
+import { HomeView, RecentView, SearchView, TabBar, dropSearch } from './views';
 
 /** Resolves with the value, or with `fallback` after `ms`: for local steps that must never keep the app busy. */
 function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -25,16 +28,6 @@ const LOCAL_MS = 10_000;
 const CARD_LIMIT = 5; // up to this many entries a folder shows cards; more than that gets compact rows (Jelle, 7-11; was 12). The root always shows cards.
 
 /* ---------------- small helpers ---------------- */
-
-const fmtDate = (iso: string) => (iso ? new Date(iso).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
-function Tile({ iso, prefix }: { iso?: string; prefix?: string | null }) {
-  if (prefix) return <div className="date"><small>map</small><b>{prefix}</b></div>;
-  if (!iso) return <div className="date"><small>map</small><b>·</b></div>;
-  const d = new Date(iso);
-  return <div className="date"><small>{d.toLocaleDateString('nl-NL', { weekday: 'short' }).replace('.', '')}</small><b>{d.getDate()}</b></div>;
-}
-const Back = () => <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>;
-const FolderIcon = () => <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>;
 
 /** Lives in the fixed top bar, which hides while scrolling down and returns on a short scroll up. */
 function BackButton({ onClick }: { onClick: () => void }) {
@@ -59,7 +52,9 @@ export function App() {
   const [syncSay, setSyncSay] = useState(''); // polite live text for sync start/end (R2-13)
   const [lastAttempt, setLastAttempt] = useState<Attempt | null>(null);
   const [lines, setLines] = useState<string[]>([]);
-  const [route, setRoute] = useState<Route>(() => parseRoute(location.pathname, location.hash));
+  const [route, setRoute] = useState<Route>(() => parseRoute(location.pathname, location.hash, location.search));
+  // undefined = never starred anything, so the defaults (root CLAUDE.md and MEMORY.md) apply (4A)
+  const [favIds, setFavIds] = useState<string[] | undefined>(undefined);
   const [, tick] = useState(0);
   const popped = useRef(false);
 
@@ -76,6 +71,10 @@ export function App() {
     return m;
   }, [nodes]);
   const index = useMemo(() => buildLinkIndex(nodes), [nodes]);
+  const favList = useMemo(() => favIds ?? defaultFavorites(nodes), [favIds, nodes]);
+  const favorites = useMemo(() => favoriteNotes(favList, byId), [favList, byId]);
+  const recent = useMemo(() => recentNotes(nodes), [nodes]);
+  const noteCount = useMemo(() => nodes.reduce((c, n) => c + (n.isMd ? 1 : 0), 0), [nodes]);
   const mdCount = useMemo(() => {
     const c = new Map<string, number>();
     for (const n of nodes) if (n.isMd) for (let p = n.parent; p; p = byId.get(p)?.parent ?? null) c.set(p, (c.get(p) ?? 0) + 1);
@@ -103,6 +102,8 @@ export function App() {
     const el = (req.itemId && document.querySelector<HTMLElement>(`main [data-id="${CSS.escape(req.itemId)}"]`))
       || document.querySelector<HTMLElement>('main h1');
     if (!el) return; // screen not there yet (note still loading); NoteView calls again
+    // search results still on their way: wait for the row we came from (SearchView calls again)
+    if (req.itemId && el.tagName === 'H1' && document.querySelector('main [aria-busy="true"]')) return;
     if (el.tagName === 'H1') el.tabIndex = -1;
     el.focus({ preventScroll: true });
     focusReq.current = null;
@@ -113,7 +114,7 @@ export function App() {
     const onPop = () => {
       popped.current = true;
       focusReq.current = { itemId: history.state?.from ?? undefined };
-      setRoute(parseRoute(location.pathname, location.hash));
+      setRoute(parseRoute(location.pathname, location.hash, location.search));
     };
     addEventListener('popstate', onPop);
     return () => removeEventListener('popstate', onPop);
@@ -140,6 +141,23 @@ export function App() {
     setVersion((v) => v + 1);
     setLastSyncAt(((await db.get('meta', 'lastSyncAt')) as number | undefined) ?? null);
     setLastAttempt(((await db.get('meta', 'lastAttempt')) as Attempt | undefined) ?? null);
+    setFavIds(await loadFavorites(db));
+  }, []);
+
+  const toggleFav = useCallback((id: string) => {
+    const next = toggleFavorite(favList, id);
+    setFavIds(next);
+    const db = dbRef.current;
+    if (db) within(saveFavorites(db, next), LOCAL_MS, undefined).catch(() => { /* stays starred for this session */ });
+  }, [favList]);
+
+  // Typing in Zoeken updates the URL in place: no history entry per letter, and focus stays in the field.
+  const lastQuery = useRef(route.kind === 'search' ? route.q : '');
+  const setQuery = useCallback((q: string) => {
+    lastQuery.current = q;
+    const r: Route = { kind: 'search', q };
+    history.replaceState(history.state, '', urlFor(r));
+    setRoute(r);
   }, []);
 
   // Remembered on the device, so Status still shows why the last try failed after a restart.
@@ -222,11 +240,12 @@ export function App() {
     revokeToken(); dropToken();
     const db = dbRef.current;
     dbRef.current = null;
-    setNodes([]); setLastSyncAt(null); setLastAttempt(null); setNotice(null);
+    setNodes([]); setLastSyncAt(null); setLastAttempt(null); setNotice(null); setFavIds(undefined);
+    dropSearch(); lastQuery.current = '';
     busyRef.current = false; setBusy(false);
     const wiped = await wipeAll(db);
     log(wiped ? 'uitgelogd; lokale notities en caches gewist' : 'uitgelogd; het wissen van de opslag wordt bij de volgende start afgemaakt');
-    go({ kind: 'folder', id: null }, true);
+    go({ kind: 'home' }, true);
   }, [go, log]);
 
   // startup: open IndexedDB (no token needed), ask for persistent storage, sync only if the token is still valid
@@ -267,7 +286,7 @@ export function App() {
     addEventListener('scroll', onScroll, { passive: true });
     return () => removeEventListener('scroll', onScroll);
   }, []);
-  useEffect(() => { setBarHidden(false); }, [route]);
+  useEffect(() => { setBarHidden(false); }, [route.kind, 'id' in route ? route.id : null]);
 
   // The bar may wrap to more rows at large text sizes (R2-14); the page padding follows its real height.
   const barRef = useRef<HTMLDivElement>(null);
@@ -296,10 +315,17 @@ export function App() {
         {lines.length > 0 && <pre className="log">{lines.slice(-6).join('\n')}</pre>}
       </section>
     );
+  } else if (route.kind === 'home') {
+    screen = <HomeView favorites={favorites} recent={recent} go={go} />;
+  } else if (route.kind === 'recent') {
+    screen = <RecentView recent={recent} go={go} />;
+  } else if (route.kind === 'search') {
+    screen = <SearchView q={route.q} setQ={setQuery} version={version} byId={byId} noteCount={noteCount} go={go} onRendered={applyFocus} />;
   } else if (route.kind === 'note') {
     const n = byId.get(route.id);
     screen = n && n.isMd
-      ? <NoteView key={n.id} node={n} version={version} heading={route.heading} db={dbRef} index={index} byId={byId} go={go} goBack={goBack} onRendered={applyFocus} />
+      ? <NoteView key={n.id} node={n} version={version} heading={route.heading} db={dbRef} index={index} byId={byId} go={go} goBack={goBack} onRendered={applyFocus}
+          starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} />
       : <Missing go={go} what="Deze notitie" />;
   } else {
     const folder = route.id ? byId.get(route.id) : rootNode;
@@ -309,11 +335,31 @@ export function App() {
   }
 
   const shownNode = route.kind === 'note' || route.kind === 'folder' ? (route.id ? byId.get(route.id) : undefined) : undefined;
-  const showBack = ready && (route.kind === 'sync' || (!!shownNode && shownNode !== rootNode));
-  const backTo: Route = shownNode?.parent && byId.get(shownNode.parent)?.parent ? { kind: 'folder', id: shownNode.parent } : rootRoute;
+  const showBack = ready && (route.kind === 'sync' || route.kind === 'recent' || (!!shownNode && shownNode !== rootNode));
+  const backTo: Route = route.kind === 'recent' || route.kind === 'sync' ? { kind: 'home' }
+    : shownNode?.parent && byId.get(shownNode.parent)?.parent ? { kind: 'folder', id: shownNode.parent } : rootRoute;
+
+  // Bottom tab bar (direction A prototype): a note keeps the tab it was opened from.
+  const tabRef = useRef<Tab>('home');
+  const tab = tabOf(route, tabRef.current);
+  tabRef.current = tab;
+  const onTab = (t: Tab) => {
+    const r: Route = t === 'home' ? { kind: 'home' } : t === 'folders' ? rootRoute : { kind: 'search', q: lastQuery.current };
+    if (urlFor(r) === location.pathname + location.search) { window.scrollTo({ top: 0, behavior: scrollBehavior() }); return; }
+    go(r);
+  };
+  const showTabs = ready && hasData;
+  const tabsRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = tabsRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--tabs-real', el.offsetHeight + 'px'));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showTabs]);
 
   // Page title per screen, and a polite announcement after a route change (R2-12/13).
-  const title = !ready ? 'Vault' : screenTitle(route, route.kind === 'sync' ? undefined : route.id ? byId.get(route.id) : rootNode ?? undefined, hasData);
+  const title = !ready ? 'Vault' : screenTitle(route, route.kind === 'note' || route.kind === 'folder' ? (route.id ? byId.get(route.id) : rootNode ?? undefined) : undefined, hasData);
   const [routeSay, setRouteSay] = useState('');
   const firstTitle = useRef(true);
   useEffect(() => {
@@ -323,13 +369,13 @@ export function App() {
   }, [title]);
 
   return (
-    <div className="app">
+    <div className={'app' + (showTabs ? ' with-tabs' : '')}>
       {/* Focus inside the hidden bar brings it back (keyboard, VoiceOver); touch scrolling is unchanged (R2-12). */}
       <header className={'topbar' + (barHidden ? ' hidden' : '')} onFocus={() => setBarHidden(false)}>
         <div className="in" ref={barRef}>
         {showBack
           ? <BackButton onClick={() => goBack(backTo)} />
-          : <button className="chip" onClick={() => go(rootRoute)} aria-label="Naar het begin">Vault</button>}
+          : <button className="chip" onClick={() => go({ kind: 'home' })} aria-label="Naar Thuis">Vault</button>}
         <span className="sp" />
         {hasData && <button className="chip accent" onClick={update} disabled={busy} aria-label="Bijwerken vanuit Google Drive">{busy ? 'Bezig…' : expired ? 'Bijwerken ⟳' : 'Bijwerken'}</button>}
         <button className="chip" onClick={() => go({ kind: 'sync' })} aria-label="Sync-status en log">Status</button>
@@ -339,6 +385,7 @@ export function App() {
         {notice && ready && <Notice notice={notice} busy={busy} retry={update} dismiss={() => setNotice(null)} />}
         {screen}
       </main>
+      {showTabs && <TabBar tab={tab} onTab={onTab} barRef={tabsRef} />}
       <div className="sr" aria-live="polite" aria-atomic="true">{routeSay}</div>
       <div className="sr" role="status" aria-atomic="true">{syncSay}</div>
     </div>
@@ -364,7 +411,7 @@ function Missing({ go, what }: { go: (r: Route, replace?: boolean) => void; what
     <section>
       <h1>Niet gevonden</h1>
       <p className="sub">{what} staat niet (meer) op dit toestel. Misschien is het verplaatst of verwijderd; tik op Bijwerken.</p>
-      <button className="btn" onClick={() => go({ kind: 'folder', id: null }, true)}>Naar het begin</button>
+      <button className="btn" onClick={() => go({ kind: 'home' }, true)}>Naar Thuis</button>
     </section>
   );
 }
@@ -472,12 +519,13 @@ function NoteCard({ n, version, db, open }: { n: TreeNode; version: number; db: 
 interface NoteProps {
   node: TreeNode; version: number; heading: string | null; db: { current: IDBPDatabase | null }; index: ReturnType<typeof buildLinkIndex>;
   byId: Map<string, TreeNode>; go: (r: Route, replace?: boolean) => void; goBack: (fallback: Route) => void; onRendered: () => void;
+  starred: boolean; onStar: () => void;
 }
 
 /** 'smooth' unless the system asks for reduced motion, like the CSS does (R2-15). */
 const scrollBehavior = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
-function NoteView({ node, version, heading, db, index, byId, go, goBack, onRendered }: NoteProps) {
+function NoteView({ node, version, heading, db, index, byId, go, goBack, onRendered, starred, onStar }: NoteProps) {
   // undefined = loading, null = not downloaded. Re-read on every new data version, so an open note shows
   // the synced text; the date shown is the date of that text, not of the newest tree entry (R2-1).
   const [rec, setRec] = useState<ContentRecord | null | undefined>(undefined);
@@ -521,7 +569,7 @@ function NoteView({ node, version, heading, db, index, byId, go, goBack, onRende
     if (a.hasAttribute('data-nav')) {
       e.preventDefault();
       const u = new URL(a.getAttribute('href')!, location.origin);
-      go(parseRoute(u.pathname, u.hash));
+      go(parseRoute(u.pathname, u.hash, u.search));
     }
   }
 
@@ -531,7 +579,10 @@ function NoteView({ node, version, heading, db, index, byId, go, goBack, onRende
       <article className="note" ref={articleRef} onClick={onClick}>
         {/* own title only once we know the note has no H1 of its own, so focus never lands on a heading that disappears */}
         {(parsed ? !parsed.hasH1 : text === null) && <h1>{noteTitle(node)}</h1>}
-        <p className="meta">Gewijzigd {fmtDate(rec?.modifiedTime || node.modifiedTime)}</p>
+        <div className="metarow">
+          <p className="meta">Gewijzigd {fmtDate(rec?.modifiedTime || node.modifiedTime)}</p>
+          <button className={'star' + (starred ? ' on' : '')} onClick={onStar} aria-pressed={starred} aria-label="Favoriet"><StarIcon on={starred} /></button>
+        </div>
         {behind && <p className="sub">Er staat een nieuwere versie in Google Drive die nog niet is opgehaald. Tik op Bijwerken.</p>}
         {parsed?.front && (
           <details className="fm"><summary><span>Frontmatter</span></summary><pre>{parsed.front}</pre></details>

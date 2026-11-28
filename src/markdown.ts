@@ -12,12 +12,8 @@ export interface RenderEnv {
   slugs?: Map<string, number>;
 }
 
-/** Splits YAML frontmatter (`---` ... `---` at the very start) from the body. */
-export function splitFrontmatter(src: string): { front: string | null; body: string } {
-  const m = src.replace(/^﻿/, '').match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
-  if (!m) return { front: null, body: src };
-  return { front: m[1], body: src.replace(/^﻿/, '').slice(m[0].length) };
-}
+import { splitFrontmatter } from './frontmatter';
+export { splitFrontmatter };
 
 export function slugify(s: string): string {
   return s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')

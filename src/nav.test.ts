@@ -10,11 +10,17 @@ const folder = (name: string) => node(name, { isFolder: true, isMd: false });
 
 describe('routes', () => {
   it('parses and rebuilds', () => {
-    expect(parseRoute('/', '')).toEqual({ kind: 'folder', id: null });
+    expect(parseRoute('/', '')).toEqual({ kind: 'home' });
+    expect(parseRoute('/mappen', '')).toEqual({ kind: 'folder', id: null });
+    expect(urlFor({ kind: 'folder', id: null })).toBe('/mappen');
+    expect(parseRoute('/recent', '')).toEqual({ kind: 'recent' });
+    expect(urlFor({ kind: 'search', q: 'ulm & co' })).toBe('/zoeken?q=ulm+%26+co');
+    expect(parseRoute('/zoeken', '', '?q=ulm+%26+co')).toEqual({ kind: 'search', q: 'ulm & co' });
+    expect(parseRoute('/zoeken', '', '?q=%')).toEqual({ kind: 'search', q: '%' }); // no crash on a broken code
     expect(parseRoute('/f/abc', '')).toEqual({ kind: 'folder', id: 'abc' });
     expect(parseRoute('/n/abc', '#mijn-kop')).toEqual({ kind: 'note', id: 'abc', heading: 'mijn-kop' });
     expect(parseRoute('/sync', '')).toEqual({ kind: 'sync' });
-    expect(parseRoute('/onzin/x', '')).toEqual({ kind: 'folder', id: null });
+    expect(parseRoute('/onzin/x', '')).toEqual({ kind: 'home' });
     expect(urlFor({ kind: 'note', id: 'a b', heading: 'kop' })).toBe('/n/a%20b#kop');
     expect(parseRoute('/n/a%20b', '#kop')).toEqual({ kind: 'note', id: 'a b', heading: 'kop' });
   });

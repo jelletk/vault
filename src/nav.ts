@@ -2,6 +2,9 @@
 import type { TreeNode } from './sync/types';
 
 export type Route =
+  | { kind: 'home' } // Thuis, the start screen (4A: favorites and recent; 4C adds changes and Active Projects)
+  | { kind: 'search'; q: string }
+  | { kind: 'recent' }
   | { kind: 'folder'; id: string | null } // null = root of Life OS
   | { kind: 'note'; id: string; heading: string | null }
   | { kind: 'sync' };
@@ -11,20 +14,30 @@ function safeDecode(s: string): string | null {
   try { return decodeURIComponent(s); } catch { return null; }
 }
 
-export function parseRoute(pathname: string, hash: string): Route {
+export function parseRoute(pathname: string, hash: string, search = ''): Route {
   const h = hash.startsWith('#') ? safeDecode(hash.slice(1)) ?? '' : '';
   const m = pathname.match(/^\/([fn])\/([^/]+)\/?$/);
   // An undecodable id is kept raw; it matches no item, so the screen shows "Niet gevonden".
   if (m && m[1] === 'n') return { kind: 'note', id: safeDecode(m[2]) ?? m[2], heading: h || null };
   if (m && m[1] === 'f') return { kind: 'folder', id: safeDecode(m[2]) ?? m[2] };
   if (/^\/sync\/?$/.test(pathname)) return { kind: 'sync' };
-  return { kind: 'folder', id: null };
+  if (/^\/mappen\/?$/.test(pathname)) return { kind: 'folder', id: null };
+  if (/^\/recent\/?$/.test(pathname)) return { kind: 'recent' };
+  if (/^\/zoeken\/?$/.test(pathname)) {
+    let q = '';
+    try { q = new URLSearchParams(search).get('q') ?? ''; } catch { /* keep empty */ }
+    return { kind: 'search', q };
+  }
+  return { kind: 'home' };
 }
 
 export function urlFor(r: Route): string {
   if (r.kind === 'sync') return '/sync';
+  if (r.kind === 'home') return '/';
+  if (r.kind === 'recent') return '/recent';
+  if (r.kind === 'search') return '/zoeken' + (r.q ? '?' + new URLSearchParams({ q: r.q }) : '');
   if (r.kind === 'note') return `/n/${encodeURIComponent(r.id)}` + (r.heading ? '#' + encodeURIComponent(r.heading) : '');
-  return r.id ? `/f/${encodeURIComponent(r.id)}` : '/';
+  return r.id ? `/f/${encodeURIComponent(r.id)}` : '/mappen';
 }
 
 /** PARA order: "00 …" to "03 …" first (numeric), other names alphabetical, then "_" names (_Inbox), and hidden tool folders (.claude, .obsidian, …) at the very end. */
@@ -60,6 +73,15 @@ export function splitPrefix(name: string): { prefix: string | null; label: strin
 
 export const driveUrl = (id: string) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
 
+/** Which tab of the bottom bar a screen belongs to. A note keeps the tab it was opened from. */
+export type Tab = 'home' | 'folders' | 'search';
+export function tabOf(r: Route, previous: Tab): Tab {
+  if (r.kind === 'home' || r.kind === 'recent') return 'home';
+  if (r.kind === 'search') return 'search';
+  if (r.kind === 'folder') return 'folders';
+  return previous;
+}
+
 /**
  * Document title per screen (R2-13), e.g. "MEMORY – Vault". `node` is the item the route points at
  * (the root folder for the start screen); undefined means it is not on this device.
@@ -68,6 +90,9 @@ export function screenTitle(r: Route, node: TreeNode | undefined, hasData: boole
   const t = (s: string) => `${s} – Vault`;
   if (r.kind === 'sync') return t('Status');
   if (!hasData) return 'Vault';
+  if (r.kind === 'home') return t('Thuis');
+  if (r.kind === 'search') return t('Zoeken');
+  if (r.kind === 'recent') return t('Recent');
   if (!node) return t('Niet gevonden');
   if (r.kind === 'note') return node.isMd ? t(noteTitle(node)) : t('Niet gevonden');
   if (!node.isFolder) return t('Niet gevonden');
