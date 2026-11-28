@@ -1,5 +1,6 @@
 // Package 4A screens: Thuis (favorites + recent for now; 4C adds changes and Active Projects), Recent, Zoeken, and the tab bar.
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import type { Change, ProjectCard } from './home';
 import type { TreeNode } from './sync/types';
 import { noteTitle, urlFor, type Route, type Tab } from './nav';
 import { folderOf } from './search';
@@ -8,7 +9,6 @@ import { FolderIcon, HomeIcon, SearchIcon, Tile, fmtDate } from './ui';
 
 type Go = (r: Route, replace?: boolean) => void;
 
-const HOME_RECENT = 5;
 const PAGE = 30;
 
 /** "01 Projects/2027 Ischgl" -> "01 Projects › 2027 Ischgl"; the root shows as "Life OS". */
@@ -31,12 +31,62 @@ export function NoteRow({ n, go }: { n: TreeNode; go: Go }) {
 
 /* ---------------- Thuis ---------------- */
 
-export function HomeView({ favorites, recent, go }: { favorites: TreeNode[]; recent: TreeNode[]; go: Go }) {
+const HOME_CHANGES = 5;
+const fmtTime = (ms: number) => {
+  const d = new Date(ms), today = new Date();
+  const same = d.toDateString() === today.toDateString();
+  return same ? 'vandaag ' + d.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : fmtDate(d.toISOString());
+};
+
+function ChangeCard({ c, go }: { c: Change; go: Go }) {
+  return noteLink(c.node, go, 'row', <>
+    <Tile iso={new Date(c.at).toISOString()} />
+    <div>
+      <div className="rt">{noteTitle(c.node)}</div>
+      <div className="rm"><span className={'badge' + (c.kind === 'nieuw' ? ' new' : '')}>{c.kind === 'nieuw' ? 'Nieuw' : 'Gewijzigd'}</span> {whereOf(c.node)}</div>
+    </div>
+  </>);
+}
+
+function ProjectCardView({ p, go }: { p: ProjectCard; go: Go }) {
+  const body = <>
+    {p.memory ? <Tile iso={p.memory.modifiedTime} /> : <div className="date" aria-hidden="true"><small>geen</small><b>–</b></div>}
+    <div>
+      <div className="rt">{p.name}</div>
+      <div className="rm">{p.folder ? p.folder.path.split('/').join(' › ') : 'Geen eigen map'}</div>
+      {p.text && <div className="rx">{p.text}</div>}
+    </div>
+  </>;
+  if (!p.folder) return <div className="row static">{body}</div>;
+  const r: Route = { kind: 'folder', id: p.folder.id };
+  return <a className="row" data-id={p.folder.id} href={urlFor(r)} onClick={(e) => { e.preventDefault(); go(r); }}>{body}</a>;
+}
+
+export interface HomeData { changes: Change[]; since: number | undefined; projects: ProjectCard[] | null }
+
+export function HomeView({ favorites, home, go }: { favorites: TreeNode[]; home: HomeData; go: Go }) {
   const today = new Date().toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
+  const { changes, since, projects } = home;
+  const toChanges = (e: MouseEvent) => { e.preventDefault(); go({ kind: 'changes' }); };
+  const toRecent = (e: MouseEvent) => { e.preventDefault(); go({ kind: 'recent' }); };
   return (
     <section className="A">
       <h1>Thuis</h1>
       <p className="sub">{today[0].toUpperCase() + today.slice(1)}</p>
+
+      <h2 className="sec">Wat is er veranderd {changes.length > 0 && <span className="badge">{changes.length} nieuw</span>}</h2>
+      {changes.length
+        ? <div>{changes.slice(0, HOME_CHANGES).map((c) => <ChangeCard key={c.node.id} c={c} go={go} />)}</div>
+        : <p className="sub">{since === undefined ? 'Vanaf je volgende bezoek zie je hier wat er sindsdien in Life OS is veranderd.' : `Niets nieuw sinds ${fmtTime(since)}.`}</p>}
+      <p className="links">
+        {changes.length > HOME_CHANGES && <a className="more" href={urlFor({ kind: 'changes' })} onClick={toChanges}>Alle {changes.length} wijzigingen</a>}
+        <a className="more" href={urlFor({ kind: 'recent' })} onClick={toRecent}>Recent gewijzigd</a>
+      </p>
+
+      <h2 className="sec">Active Projects</h2>
+      {projects && projects.length
+        ? <div>{projects.map((p) => <ProjectCardView key={p.name} p={p} go={go} />)}</div>
+        : <p className="sub">Geen sectie "Active Projects" gevonden in de MEMORY.md van Life OS. Kijk via <a className="more" href={urlFor({ kind: 'folder', id: null })} onClick={(e) => { e.preventDefault(); go({ kind: 'folder', id: null }); }}>Mappen</a> of Zoeken.</p>}
 
       <h2 className="sec">Favorieten</h2>
       {favorites.length
@@ -45,14 +95,23 @@ export function HomeView({ favorites, recent, go }: { favorites: TreeNode[]; rec
             <div><div className="rt">{noteTitle(n)}</div><div className="rm">{whereOf(n)}</div></div>
           </>))}</div>
         : <p className="sub">Nog geen favorieten. Tik in een notitie op de ster om hem hier te zetten.</p>}
+    </section>
+  );
+}
 
-      <h2 className="sec">Recent gewijzigd</h2>
-      {recent.length
-        ? <div className="list">{recent.slice(0, HOME_RECENT).map((n) => <NoteRow key={n.id} n={n} go={go} />)}</div>
-        : <p className="sub">Nog geen notities.</p>}
-      {recent.length > HOME_RECENT && (
-        <a className="more" href={urlFor({ kind: 'recent' })} onClick={(e) => { e.preventDefault(); go({ kind: 'recent' }); }}>Alle recente notities</a>
-      )}
+/* ---------------- Wat is er veranderd (alles) ---------------- */
+
+export function ChangesView({ home, go }: { home: HomeData; go: Go }) {
+  return (
+    <section className="A">
+      <h1>Wat is er veranderd</h1>
+      <p className="sub">{home.since === undefined ? 'Nog geen vorig bezoek.' : `Sinds ${fmtTime(home.since)}, nieuwste eerst.`}</p>
+      {home.changes.length
+        ? <div className="list">{home.changes.map((c) => noteLink(c.node, go, 'crow', <>
+            <span className="ct">{noteTitle(c.node)}<small className="cf">{c.kind === 'nieuw' ? 'Nieuw' : 'Gewijzigd'} · {whereOf(c.node)}</small></span>
+            <span className="cm">{fmtTime(c.at)}</span>
+          </>))}</div>
+        : <p className="sub">Niets nieuw.</p>}
     </section>
   );
 }

@@ -153,3 +153,9 @@ mark { background: var(--tint); color: var(--accent-text); border-radius: 4px; p
 .metarow .meta { margin: 0; }
 .star { flex: none; display: grid; place-content: center; width: 44px; height: 44px; border-radius: 99px; color: var(--mute); }
 .star.on { color: var(--accent-text); }
+
+/* ---------- package 4C: Thuis ---------- */
+.badge { display: inline-block; font-size: calc(11 * var(--u)); font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--accent-text); background: var(--tint); border-radius: 99px; padding: 2px 8px; vertical-align: 1px; }
+.rm .badge { margin-right: 4px; }
+.row.static { cursor: default; }
+.links { display: flex; flex-wrap: wrap; gap: 0 18px; margin: -4px 0 0; }

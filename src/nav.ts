@@ -5,6 +5,7 @@ export type Route =
   | { kind: 'home' } // Thuis, the start screen (4A: favorites and recent; 4C adds changes and Active Projects)
   | { kind: 'search'; q: string }
   | { kind: 'recent' }
+  | { kind: 'changes' } // all of "Wat is er veranderd" (4C)
   | { kind: 'folder'; id: string | null } // null = root of Life OS
   | { kind: 'note'; id: string; heading: string | null }
   | { kind: 'sync' };
@@ -23,6 +24,7 @@ export function parseRoute(pathname: string, hash: string, search = ''): Route {
   if (/^\/sync\/?$/.test(pathname)) return { kind: 'sync' };
   if (/^\/mappen\/?$/.test(pathname)) return { kind: 'folder', id: null };
   if (/^\/recent\/?$/.test(pathname)) return { kind: 'recent' };
+  if (/^\/veranderd\/?$/.test(pathname)) return { kind: 'changes' };
   if (/^\/zoeken\/?$/.test(pathname)) {
     let q = '';
     try { q = new URLSearchParams(search).get('q') ?? ''; } catch { /* keep empty */ }
@@ -35,6 +37,7 @@ export function urlFor(r: Route): string {
   if (r.kind === 'sync') return '/sync';
   if (r.kind === 'home') return '/';
   if (r.kind === 'recent') return '/recent';
+  if (r.kind === 'changes') return '/veranderd';
   if (r.kind === 'search') return '/zoeken' + (r.q ? '?' + new URLSearchParams({ q: r.q }) : '');
   if (r.kind === 'note') return `/n/${encodeURIComponent(r.id)}` + (r.heading ? '#' + encodeURIComponent(r.heading) : '');
   return r.id ? `/f/${encodeURIComponent(r.id)}` : '/mappen';
@@ -76,7 +79,7 @@ export const driveUrl = (id: string) => `https://drive.google.com/file/d/${encod
 /** Which tab of the bottom bar a screen belongs to. A note keeps the tab it was opened from. */
 export type Tab = 'home' | 'folders' | 'search';
 export function tabOf(r: Route, previous: Tab): Tab {
-  if (r.kind === 'home' || r.kind === 'recent') return 'home';
+  if (r.kind === 'home' || r.kind === 'recent' || r.kind === 'changes') return 'home';
   if (r.kind === 'search') return 'search';
   if (r.kind === 'folder') return 'folders';
   return previous;
@@ -93,6 +96,7 @@ export function screenTitle(r: Route, node: TreeNode | undefined, hasData: boole
   if (r.kind === 'home') return t('Thuis');
   if (r.kind === 'search') return t('Zoeken');
   if (r.kind === 'recent') return t('Recent');
+  if (r.kind === 'changes') return t('Wat is er veranderd');
   if (!node) return t('Niet gevonden');
   if (r.kind === 'note') return node.isMd ? t(noteTitle(node)) : t('Niet gevonden');
   if (!node.isFolder) return t('Niet gevonden');

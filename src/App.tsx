@@ -14,7 +14,8 @@ import { driveUrl, listFolder, noteTitle, parseRoute, screenTitle, splitPrefix, 
 import { previewOf, renderMarkdown, splitFrontmatter } from './markdown';
 import { defaultFavorites, favoriteNotes, loadFavorites, recentNotes, saveFavorites, toggleFavorite } from './lists';
 import { Back, FolderIcon, StarIcon, Tile, fmtDate } from './ui';
-import { HomeView, RecentView, SearchView, TabBar, dropSearch } from './views';
+import { ChangesView, HomeView, RecentView, SearchView, TabBar, dropSearch, type HomeData } from './views';
+import { changedNotes, loadFetchTimes, loadReplaceTimes, loadVisit, nextVisit, parseActiveProjects, resolveProjects, saveVisit } from './home';
 
 /** Resolves with the value, or with `fallback` after `ms`: for local steps that must never keep the app busy. */
 function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -55,6 +56,11 @@ export function App() {
   const [route, setRoute] = useState<Route>(() => parseRoute(location.pathname, location.hash, location.search));
   // undefined = never starred anything, so the defaults (root CLAUDE.md and MEMORY.md) apply (4A)
   const [favIds, setFavIds] = useState<string[] | undefined>(undefined);
+  // 4C: when each note's text was fetched / its previous version replaced, the root MEMORY.md text, and the visit boundary
+  const [fetched, setFetched] = useState<Map<string, number>>(new Map());
+  const [replaced, setReplaced] = useState<Map<string, number>>(new Map());
+  const [memoryText, setMemoryText] = useState<string | null>(null);
+  const [since, setSince] = useState<number | undefined>(undefined);
   const [, tick] = useState(0);
   const popped = useRef(false);
 
@@ -64,6 +70,8 @@ export function App() {
 
   /* --- derived data --- */
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const nodesRef = useRef(0);
+  nodesRef.current = nodes.length;
   const rootNode = useMemo(() => nodes.find((n) => n.parent === null && n.isFolder) ?? null, [nodes]);
   const children = useMemo(() => {
     const m = new Map<string, TreeNode[]>();
@@ -74,6 +82,10 @@ export function App() {
   const favList = useMemo(() => favIds ?? defaultFavorites(nodes), [favIds, nodes]);
   const favorites = useMemo(() => favoriteNotes(favList, byId), [favList, byId]);
   const recent = useMemo(() => recentNotes(nodes), [nodes]);
+  const home: HomeData = useMemo(() => {
+    const parsed = memoryText === null ? null : parseActiveProjects(memoryText);
+    return { changes: changedNotes(fetched, replaced, byId, since), since, projects: parsed ? resolveProjects(parsed, nodes) : null };
+  }, [fetched, replaced, byId, since, memoryText, nodes]);
   const noteCount = useMemo(() => nodes.reduce((c, n) => c + (n.isMd ? 1 : 0), 0), [nodes]);
   const mdCount = useMemo(() => {
     const c = new Map<string, number>();
@@ -134,15 +146,41 @@ export function App() {
   }, [go]);
 
   /* --- data --- */
+  // "Sinds je vorige bezoek" (4C): a new visit starts when the app opens or returns after VISIT_GAP_MS away.
+  const markVisit = useCallback(async (db: IDBPDatabase, hasData: boolean) => {
+    try {
+      const next = nextVisit(await loadVisit(db), Date.now(), hasData);
+      await saveVisit(db, next);
+      setSince(next.changesSince);
+    } catch { /* the list just stays as it was */ }
+  }, []);
+  useEffect(() => {
+    const onVis = () => {
+      const db = dbRef.current;
+      if (!db) return;
+      // hidden: remember when we were last seen; visible: maybe a new visit
+      if (document.visibilityState === 'hidden') loadVisit(db).then((v) => saveVisit(db, { ...v, lastSeenAt: Date.now() })).catch(() => {});
+      else markVisit(db, nodesRef.current > 0);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    const beat = setInterval(() => { if (document.visibilityState === 'visible') onVis(); }, 5 * 60_000);
+    return () => { document.removeEventListener('visibilitychange', onVis); clearInterval(beat); };
+  }, [markVisit]);
   const reload = useCallback(async () => {
     const db = dbRef.current;
     if (!db) { setNodes([]); setLastSyncAt(null); return; }
-    setNodes(await loadTree(db));
+    const tree = await loadTree(db);
+    setNodes(tree);
     setVersion((v) => v + 1);
     setLastSyncAt(((await db.get('meta', 'lastSyncAt')) as number | undefined) ?? null);
     setLastAttempt(((await db.get('meta', 'lastAttempt')) as Attempt | undefined) ?? null);
     setFavIds(await loadFavorites(db));
-  }, []);
+    const root = tree.find((n) => n.parent === null && n.isFolder);
+    const mem = root ? tree.find((n) => n.parent === root.id && n.isMd && n.name === 'MEMORY.md') : undefined;
+    const [f, r, m] = await Promise.all([loadFetchTimes(db), loadReplaceTimes(db), mem ? loadContent(db, mem.id) : undefined]);
+    setFetched(f); setReplaced(r); setMemoryText(m?.text ?? null);
+    await markVisit(db, tree.length > 0);
+  }, [markVisit]);
 
   const toggleFav = useCallback((id: string) => {
     const next = toggleFavorite(favList, id);
@@ -241,6 +279,7 @@ export function App() {
     const db = dbRef.current;
     dbRef.current = null;
     setNodes([]); setLastSyncAt(null); setLastAttempt(null); setNotice(null); setFavIds(undefined);
+    setFetched(new Map()); setReplaced(new Map()); setMemoryText(null); setSince(undefined);
     dropSearch(); lastQuery.current = '';
     busyRef.current = false; setBusy(false);
     const wiped = await wipeAll(db);
@@ -316,7 +355,9 @@ export function App() {
       </section>
     );
   } else if (route.kind === 'home') {
-    screen = <HomeView favorites={favorites} recent={recent} go={go} />;
+    screen = <HomeView favorites={favorites} home={home} go={go} />;
+  } else if (route.kind === 'changes') {
+    screen = <ChangesView home={home} go={go} />;
   } else if (route.kind === 'recent') {
     screen = <RecentView recent={recent} go={go} />;
   } else if (route.kind === 'search') {
@@ -335,8 +376,8 @@ export function App() {
   }
 
   const shownNode = route.kind === 'note' || route.kind === 'folder' ? (route.id ? byId.get(route.id) : undefined) : undefined;
-  const showBack = ready && (route.kind === 'sync' || route.kind === 'recent' || (!!shownNode && shownNode !== rootNode));
-  const backTo: Route = route.kind === 'recent' || route.kind === 'sync' ? { kind: 'home' }
+  const showBack = ready && (route.kind === 'sync' || route.kind === 'recent' || route.kind === 'changes' || (!!shownNode && shownNode !== rootNode));
+  const backTo: Route = route.kind === 'recent' || route.kind === 'changes' || route.kind === 'sync' ? { kind: 'home' }
     : shownNode?.parent && byId.get(shownNode.parent)?.parent ? { kind: 'folder', id: shownNode.parent } : rootRoute;
 
   // Bottom tab bar (direction A prototype): a note keeps the tab it was opened from.
