@@ -49,7 +49,11 @@ describe('colour contrast (R2-10)', () => {
 
 describe('scalable text (R2-14)', () => {
   it('has no font size in fixed pixels', () => {
-    const fixed = [...css.matchAll(/font(?:-size)?:\s*[^;]*?\b\d+(?:\.\d+)?px/g)].map((m) => m[0]);
+    // A 16px floor in max() is allowed: it still scales up, it only stops iOS from zooming in on a text field.
+    const fixed = [...css.replace(/max\(\s*16px\s*,/g, 'max(').matchAll(/font(?:-size)?:\s*[^;]*?\b\d+(?:\.\d+)?px/g)].map((m) => m[0]);
     expect(fixed).toEqual([]);
+  });
+  it('search field never below 16px, so iOS does not zoom in on focus (4A, 28-11)', () => {
+    expect(css).toMatch(/\.search input \{[^}]*font-size: max\(16px, calc\(16 \* var\(--u\)\)\)/);
   });
 });
