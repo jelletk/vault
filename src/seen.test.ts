@@ -119,6 +119,15 @@ describe('met de sync (R2: A → B → C zonder gezien)', () => {
   });
 });
 
+describe('nieuwere versie van de app', () => {
+  it('een open verbinding laat los als een andere tab wil upgraden of wissen', async () => {
+    await openVault('vc-test'); // left open on purpose
+    const { deleteDB } = await import('idb');
+    const r = await Promise.race([deleteDB('vc-test').then(() => 'gewist'), new Promise((res) => setTimeout(() => res('blijft hangen'), 1000))]);
+    expect(r).toBe('gewist');
+  });
+});
+
 describe('database-upgrade 1 → 2', () => {
   it('bestaande notities blijven, de nieuwe opslag komt erbij', async () => {
     const name = 'upgrade-test';

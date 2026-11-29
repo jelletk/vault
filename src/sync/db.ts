@@ -13,7 +13,7 @@ export interface MetaValues {
 }
 
 export async function openVault(name = DB_NAME): Promise<IDBPDatabase> {
-  return openDB(name, DB_VERSION, {
+  const db = await openDB(name, DB_VERSION, {
     upgrade(db, oldVersion) {
       if (oldVersion < 1) {
         db.createObjectStore('tree', { keyPath: 'id' });      // TreeNode
@@ -25,6 +25,9 @@ export async function openVault(name = DB_NAME): Promise<IDBPDatabase> {
       if (oldVersion < 2) db.createObjectStore('seen', { keyPath: 'id' }); // SeenRecord
     },
   });
+  // A newer version of the app (another tab, or after an update) may need to upgrade: let it.
+  db.addEventListener('versionchange', () => db.close());
+  return db;
 }
 
 export async function getMeta<K extends keyof MetaValues>(db: IDBPDatabase, k: K): Promise<MetaValues[K] | undefined> {

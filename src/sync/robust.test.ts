@@ -1,5 +1,6 @@
 // R2 regressions (H2a): commit boundary, md status, root loss, real logout wipe.
 import 'fake-indexeddb/auto';
+import { openDB } from 'idb';
 import { afterEach, describe, expect, it } from 'vitest';
 import { finishPendingWipe, openVault, wipeAll } from './db';
 import { RootLostError, runSync } from './sync';
@@ -141,7 +142,7 @@ describe('uitloggen als de opslag vastzit (15-11: Uitloggen bleef geblokkeerd)',
     const name = fresh();
     const db = await openVault(name);
     await runSync(seed(), db);
-    const other = await openVault(name); // a second connection that never closes blocks the delete
+    const other = await openDB(name); // a raw connection without our versionchange handler (old app code) never closes and blocks the delete
     const t0 = Date.now();
     expect(await wipeAll(db, name, 100)).toBe(false);
     expect(Date.now() - t0).toBeLessThan(1000);
