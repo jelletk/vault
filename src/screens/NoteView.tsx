@@ -1,7 +1,8 @@
 // One note, rendered from IndexedDB; re-read on every new data version.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { IDBPDatabase } from 'idb';
-import { loadContent } from '../sync/db';
+import { loadContent, loadPrevious, loadSeen } from '../sync/db';
+import { changeOf, type LineDiff } from '../seen';
 import { buildLinkIndex } from '../sync/links';
 import type { ContentRecord, TreeNode } from '../sync/types';
 import { noteTitle, parseRoute, type Route } from '../nav';
@@ -15,23 +16,30 @@ interface NoteProps {
   node: TreeNode; version: number; heading: string | null; db: { current: IDBPDatabase | null }; index: ReturnType<typeof buildLinkIndex>;
   byId: Map<string, TreeNode>; go: (r: Route, replace?: boolean) => void; goBack: (fallback: Route) => void; onRendered: () => void;
   starred: boolean; onStar: () => void;
+  /** 4B: start of the current visit (fallback baseline), and "Gezien" for this note */
+  since: number | undefined; onSeen: () => Promise<void>;
 }
 
 /** 'smooth' unless the system asks for reduced motion, like the CSS does (R2-15). */
 export const scrollBehavior = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
-export function NoteView({ node, version, heading, db, index, byId, go, goBack, onRendered, starred, onStar }: NoteProps) {
+export function NoteView({ node, version, heading, db, index, byId, go, onRendered, starred, onStar, since, onSeen }: NoteProps) {
   // undefined = loading, null = not downloaded. Re-read on every new data version, so an open note shows
   // the synced text; the date shown is the date of that text, not of the newest tree entry (R2-1).
   const [rec, setRec] = useState<ContentRecord | null | undefined>(undefined);
+  const [change, setChange] = useState<LineDiff | null>(null);
+  const [seenTick, setSeenTick] = useState(0);
+  const [seenSay, setSeenSay] = useState('');
   useEffect(() => {
     let alive = true;
     (async () => {
-      const c = db.current ? await loadContent(db.current, node.id) : undefined;
-      if (alive) setRec(c ?? null);
+      const d = db.current;
+      const c = d ? await loadContent(d, node.id) : undefined;
+      const [s, p] = d && c ? await Promise.all([loadSeen(d, node.id), loadPrevious(d, node.id)]) : [undefined, undefined];
+      if (alive) { setRec(c ?? null); setChange(changeOf(c, s, p, since)); }
     })();
     return () => { alive = false; };
-  }, [node.id, version, db]);
+  }, [node.id, version, db, since, seenTick]);
   const text = rec === undefined ? undefined : rec === null ? null : rec.text;
   const behind = !!rec && (node.md5Checksum ? rec.md5Checksum !== node.md5Checksum : rec.modifiedTime !== node.modifiedTime);
 
@@ -76,6 +84,20 @@ export function NoteView({ node, version, heading, db, index, byId, go, goBack, 
           <p className="meta">Gewijzigd {fmtDate(rec?.modifiedTime || node.modifiedTime)}</p>
           <button className={'star' + (starred ? ' on' : '')} onClick={onStar} aria-pressed={starred} aria-label="Favoriet"><StarIcon on={starred} /></button>
         </div>
+        {change && (
+          <details className="changes" open>
+            <summary><span>Veranderd sinds je hem zag</span> <span className="count"><span className="plus">+{change.added}</span> <span className="min">−{change.removed}</span><span className="sr"> regels</span></span></summary>
+            <div className="difflines">
+              {change.lines.map((l, i) => l.kind === 'gap'
+                ? <div key={i} className="gap" aria-hidden="true">⋯</div>
+                : <div key={i} className={l.kind}><span className="sr">{l.kind === 'add' ? 'Toegevoegd: ' : l.kind === 'del' ? 'Verwijderd: ' : ''}</span>{l.text || ' '}</div>)}
+            </div>
+            <button className="btn secondary" onClick={async () => { await onSeen(); setSeenTick((t) => t + 1); setSeenSay('Gemarkeerd als gezien.');
+              // the block (and the button) goes away: put focus on the note title instead of nowhere
+              requestAnimationFrame(() => { const h = document.querySelector<HTMLElement>('main h1'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }); }}>Gezien</button>
+          </details>
+        )}
+        <div className="sr" role="status">{seenSay}</div>
         {behind && <p className="sub">Er staat een nieuwere versie in Google Drive die nog niet is opgehaald. Tik op Bijwerken.</p>}
         {parsed?.front && (
           <details className="fm"><summary><span>Frontmatter</span></summary><pre>{parsed.front}</pre></details>

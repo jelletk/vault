@@ -1,8 +1,9 @@
 // IndexedDB stores. Drive content lives here and only here (never in the Cache API).
 import { openDB, deleteDB, type IDBPDatabase } from 'idb';
-import type { ContentRecord, PreviousRecord, SyncStats, TreeNode } from './types';
+import type { ContentRecord, PreviousRecord, SeenRecord, SyncStats, TreeNode } from './types';
 
 export const DB_NAME = 'vault';
+export const DB_VERSION = 2;
 
 export interface MetaValues {
   rootId: string;
@@ -12,12 +13,16 @@ export interface MetaValues {
 }
 
 export async function openVault(name = DB_NAME): Promise<IDBPDatabase> {
-  return openDB(name, 1, {
-    upgrade(db) {
-      db.createObjectStore('tree', { keyPath: 'id' });      // TreeNode
-      db.createObjectStore('content', { keyPath: 'id' });   // ContentRecord
-      db.createObjectStore('previous', { keyPath: 'id' });  // PreviousRecord
-      db.createObjectStore('meta');                         // key -> value
+  return openDB(name, DB_VERSION, {
+    upgrade(db, oldVersion) {
+      if (oldVersion < 1) {
+        db.createObjectStore('tree', { keyPath: 'id' });      // TreeNode
+        db.createObjectStore('content', { keyPath: 'id' });   // ContentRecord
+        db.createObjectStore('previous', { keyPath: 'id' });  // PreviousRecord
+        db.createObjectStore('meta');                         // key -> value
+      }
+      // 2 (4B): last-seen baseline per note. Adding a store keeps every existing note.
+      if (oldVersion < 2) db.createObjectStore('seen', { keyPath: 'id' }); // SeenRecord
     },
   });
 }
@@ -28,6 +33,7 @@ export async function getMeta<K extends keyof MetaValues>(db: IDBPDatabase, k: K
 export const loadTree = (db: IDBPDatabase) => db.getAll('tree') as Promise<TreeNode[]>;
 export const loadContent = (db: IDBPDatabase, id: string) => db.get('content', id) as Promise<ContentRecord | undefined>;
 export const loadPrevious = (db: IDBPDatabase, id: string) => db.get('previous', id) as Promise<PreviousRecord | undefined>;
+export const loadSeen = (db: IDBPDatabase, id: string) => db.get('seen', id) as Promise<SeenRecord | undefined>;
 
 const WIPE_FLAG = 'vault.wipePending';
 const WIPE_TIMEOUT_MS = 5000;

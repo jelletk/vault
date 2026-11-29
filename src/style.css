@@ -159,3 +159,18 @@ mark { background: var(--tint); color: var(--accent-text); border-radius: 4px; p
 .rm .badge { margin-right: 4px; }
 .row.static { cursor: default; }
 .links { display: flex; flex-wrap: wrap; gap: 0 18px; margin: -4px 0 0; }
+
+/* ---------- package 4B: changed lines since last seen ---------- */
+.count { font-size: calc(12 * var(--u)); font-weight: 700; white-space: nowrap; }
+.count .plus { color: var(--accent-text); }
+.count .min { color: var(--warn); }
+.changes { background: var(--card); border-radius: 16px; box-shadow: var(--shadow); padding: 4px 14px 10px; margin: 6px 0 16px; border-left: 4px solid var(--accent); }
+.changes summary { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; min-height: 44px; cursor: pointer; font-weight: 700; font-size: calc(14 * var(--u)); }
+.difflines { font: calc(13 * var(--u))/1.5 ui-monospace, Menlo, monospace; border-radius: 10px; overflow: hidden; margin: 2px 0 8px; }
+.difflines > div { padding: 2px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.difflines .add { background: var(--tint); color: var(--ink); border-left: 3px solid var(--accent); }
+.difflines .del { color: var(--mute); text-decoration: line-through; border-left: 3px solid var(--warn); }
+.difflines .ctx { color: var(--mute); border-left: 3px solid transparent; }
+.difflines .gap { color: var(--mute); text-align: center; }
+.changes .btn { margin: 4px 0 2px; }
+@media (prefers-color-scheme: dark) { .count .min { color: #fb923c; } } /* 6.3:1 on the dark card; --warn there is 4.0:1 */

@@ -38,12 +38,20 @@ const fmtTime = (ms: number) => {
   return same ? 'vandaag ' + d.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : fmtDate(d.toISOString());
 };
 
-function ChangeCard({ c, go }: { c: Change; go: Go }) {
+/** A note with an older text to compare against is changed, whatever the sync recorded. */
+const label = (c: Change, n?: { added: number; removed: number }) => (n || c.kind === 'gewijzigd' ? 'Gewijzigd' : 'Nieuw');
+
+function Counts({ n }: { n?: { added: number; removed: number } }) {
+  if (!n) return null;
+  return <span className="count"><span className="plus">+{n.added}</span> <span className="min">−{n.removed}</span><span className="sr"> regels</span></span>;
+}
+
+function ChangeCard({ c, go, n }: { c: Change; go: Go; n?: { added: number; removed: number } }) {
   return noteLink(c.node, go, 'row', <>
     <Tile iso={new Date(c.at).toISOString()} />
     <div>
       <div className="rt">{noteTitle(c.node)}</div>
-      <div className="rm"><span className={'badge' + (c.kind === 'nieuw' ? ' new' : '')}>{c.kind === 'nieuw' ? 'Nieuw' : 'Gewijzigd'}</span> {whereOf(c.node)}</div>
+      <div className="rm"><span className="badge">{label(c, n)}</span> <Counts n={n} /> {whereOf(c.node)}</div>
     </div>
   </>);
 }
@@ -62,7 +70,12 @@ function ProjectCardView({ p, go }: { p: ProjectCard; go: Go }) {
   return <a className="row" data-id={p.folder.id} href={urlFor(r)} onClick={(e) => { e.preventDefault(); go(r); }}>{body}</a>;
 }
 
-export interface HomeData { changes: Change[]; since: number | undefined; projects: ProjectCard[] | null }
+export interface HomeData {
+  changes: Change[]; since: number | undefined; projects: ProjectCard[] | null;
+  /** 4B: changed lines per note, against what Jelle last saw */
+  counts: Map<string, { added: number; removed: number }>;
+  allSeen: () => void;
+}
 
 export function HomeView({ favorites, home, go }: { favorites: TreeNode[]; home: HomeData; go: Go }) {
   const today = new Date().toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -76,7 +89,7 @@ export function HomeView({ favorites, home, go }: { favorites: TreeNode[]; home:
 
       <h2 className="sec">Wat is er veranderd {changes.length > 0 && <span className="badge">{changes.length} nieuw</span>}</h2>
       {changes.length
-        ? <div>{changes.slice(0, HOME_CHANGES).map((c) => <ChangeCard key={c.node.id} c={c} go={go} />)}</div>
+        ? <div>{changes.slice(0, HOME_CHANGES).map((c) => <ChangeCard key={c.node.id} c={c} go={go} n={home.counts.get(c.node.id)} />)}</div>
         : <p className="sub">{since === undefined ? 'Vanaf je volgende bezoek zie je hier wat er sindsdien in Life OS is veranderd.' : `Niets nieuw sinds ${fmtTime(since)}.`}</p>}
       <p className="links">
         {changes.length > HOME_CHANGES && <a className="more" href={urlFor({ kind: 'changes' })} onClick={toChanges}>Alle {changes.length} wijzigingen</a>}
@@ -108,10 +121,11 @@ export function ChangesView({ home, go }: { home: HomeData; go: Go }) {
       <p className="sub">{home.since === undefined ? 'Nog geen vorig bezoek.' : `Sinds ${fmtTime(home.since)}, nieuwste eerst.`}</p>
       {home.changes.length
         ? <div className="list">{home.changes.map((c) => noteLink(c.node, go, 'crow', <>
-            <span className="ct">{noteTitle(c.node)}<small className="cf">{c.kind === 'nieuw' ? 'Nieuw' : 'Gewijzigd'} · {whereOf(c.node)}</small></span>
+            <span className="ct">{noteTitle(c.node)}<small className="cf">{label(c, home.counts.get(c.node.id))} <Counts n={home.counts.get(c.node.id)} /> · {whereOf(c.node)}</small></span>
             <span className="cm">{fmtTime(c.at)}</span>
           </>))}</div>
         : <p className="sub">Niets nieuw.</p>}
+      {home.changes.length > 0 && <button className="btn secondary" onClick={home.allSeen}>Alles gezien</button>}
     </section>
   );
 }

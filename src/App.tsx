@@ -17,6 +17,7 @@ import { FolderView } from './screens/FolderView';
 import { NoteView, scrollBehavior } from './screens/NoteView';
 import { SyncView } from './screens/SyncView';
 import { ChangesView, HomeView, RecentView, SearchView, TabBar, dropSearch, type HomeData } from './views';
+import { changeCounts, loadSeenTimes, markSeen } from './seen';
 import { changedNotes, loadFetchTimes, loadReplaceTimes, loadVisit, nextVisit, parseActiveProjects, resolveProjects, saveVisit } from './home';
 
 /** Resolves with the value, or with `fallback` after `ms`: for local steps that must never keep the app busy. */
@@ -61,6 +62,8 @@ export function App() {
   const [replaced, setReplaced] = useState<Map<string, number>>(new Map());
   const [memoryText, setMemoryText] = useState<string | null>(null);
   const [since, setSince] = useState<number | undefined>(undefined);
+  const [seenAt, setSeenAt] = useState<Map<string, number>>(new Map());
+  const [counts, setCounts] = useState<Map<string, { added: number; removed: number }>>(new Map());
   const [, tick] = useState(0);
   const popped = useRef(false);
 
@@ -84,8 +87,18 @@ export function App() {
   const recent = useMemo(() => recentNotes(nodes), [nodes]);
   const home: HomeData = useMemo(() => {
     const parsed = memoryText === null ? null : parseActiveProjects(memoryText);
-    return { changes: changedNotes(fetched, replaced, byId, since), since, projects: parsed ? resolveProjects(parsed, nodes) : null };
-  }, [fetched, replaced, byId, since, memoryText, nodes]);
+    // a note marked "Gezien" after its latest download leaves the list until it changes again (4B)
+    const changes = changedNotes(fetched, replaced, byId, since).filter((c) => !((seenAt.get(c.node.id) ?? -1) >= c.at));
+    return { changes, since, projects: parsed ? resolveProjects(parsed, nodes) : null, counts, allSeen: () => { void seeAll(changes.map((c) => c.node.id)); } };
+  }, [fetched, replaced, byId, since, memoryText, nodes, seenAt, counts]);
+  const changeIds = home.changes.map((c) => c.node.id).join(',');
+  useEffect(() => {
+    const db = dbRef.current;
+    if (!db || !changeIds) { setCounts(new Map()); return; }
+    let alive = true;
+    changeCounts(db, changeIds.split(','), since).then((c) => { if (alive) setCounts(c); }, () => {});
+    return () => { alive = false; };
+  }, [changeIds, since, version]);
   const noteCount = useMemo(() => nodes.reduce((c, n) => c + (n.isMd ? 1 : 0), 0), [nodes]);
   const mdCount = useMemo(() => {
     const c = new Map<string, number>();
@@ -179,8 +192,16 @@ export function App() {
     const mem = root ? tree.find((n) => n.parent === root.id && n.isMd && n.name === 'MEMORY.md') : undefined;
     const [f, r, m] = await Promise.all([loadFetchTimes(db), loadReplaceTimes(db), mem ? loadContent(db, mem.id) : undefined]);
     setFetched(f); setReplaced(r); setMemoryText(m?.text ?? null);
+    setSeenAt(await loadSeenTimes(db).catch(() => new Map<string, number>()));
     await markVisit(db, tree.length > 0);
   }, [markVisit]);
+
+  // "Gezien" (4B): the current text becomes the baseline; the note leaves Wat is er veranderd.
+  const seeAll = useCallback(async (ids: string[]) => {
+    const db = dbRef.current;
+    if (!db || !ids.length) return;
+    try { await markSeen(db, ids); setSeenAt(await loadSeenTimes(db)); } catch { /* stays in the list; try again */ }
+  }, []);
 
   const toggleFav = useCallback((id: string) => {
     const next = toggleFavorite(favList, id);
@@ -279,7 +300,7 @@ export function App() {
     const db = dbRef.current;
     dbRef.current = null;
     setNodes([]); setLastSyncAt(null); setLastAttempt(null); setNotice(null); setFavIds(undefined);
-    setFetched(new Map()); setReplaced(new Map()); setMemoryText(null); setSince(undefined);
+    setFetched(new Map()); setReplaced(new Map()); setMemoryText(null); setSince(undefined); setSeenAt(new Map()); setCounts(new Map());
     dropSearch(); lastQuery.current = '';
     busyRef.current = false; setBusy(false);
     const wiped = await wipeAll(db);
@@ -366,7 +387,7 @@ export function App() {
     const n = byId.get(route.id);
     screen = n && n.isMd
       ? <NoteView key={n.id} node={n} version={version} heading={route.heading} db={dbRef} index={index} byId={byId} go={go} goBack={goBack} onRendered={applyFocus}
-          starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} />
+          starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} since={since} onSeen={() => seeAll([n.id])} />
       : <Missing go={go} what="Deze notitie" />;
   } else {
     const folder = route.id ? byId.get(route.id) : rootNode;

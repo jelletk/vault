@@ -54,6 +54,18 @@ export interface PreviousRecord {
   replacedAt: number;
 }
 
+/**
+ * The text of a note as Jelle last saw it (4B). Set by "Gezien", or by a sync that replaces a note
+ * nobody marked yet; a later sync never overwrites it, so changes over several syncs add up.
+ */
+export interface SeenRecord {
+  id: string;
+  text: string;
+  md5Checksum: string;
+  /** When this baseline was set: the "Gezien" tap, or the fetch time of the old text. */
+  at: number;
+}
+
 export interface SyncStats {
   mode: 'full' | 'incremental';
   startedAt: number;

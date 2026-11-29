@@ -6,7 +6,7 @@ import type { IDBPDatabase } from 'idb';
 import { ChangesBacklogError, ChangesTokenError, MAX_PARALLEL, guard, mapLimit, throwIfAborted, type Drive } from './drive';
 import { applyChanges } from './changes';
 import { buildTree, filterToRoot, summarize } from './paths';
-import type { ContentRecord, DriveFile, PreviousRecord, Progress, SyncStats, TreeNode } from './types';
+import type { ContentRecord, DriveFile, PreviousRecord, Progress, SyncStats, TreeNode, SeenRecord } from './types';
 
 /** Beyond this many pages of changes (1000 each) a full sync is cheaper and safer. */
 export const MAX_CHANGE_PAGES = 10;
@@ -156,7 +156,8 @@ export async function runSync(drive: Drive, db: IDBPDatabase, progress: Progress
   throwIfAborted(signal);
   progress('opslaan');
   const previousIds = new Set((await g(db.getAllKeys('previous'))) as string[]);
-  const tx = db.transaction(['tree', 'content', 'previous', 'meta'], 'readwrite');
+  const seenIds = new Set((await g(db.getAllKeys('seen'))) as string[]);
+  const tx = db.transaction(['tree', 'content', 'previous', 'seen', 'meta'], 'readwrite');
   const at = now();
   for (const [id, text] of fetched) {
     const n = nodes.get(id)!;
@@ -164,6 +165,12 @@ export async function runSync(drive: Drive, db: IDBPDatabase, progress: Progress
     if (old && old.text !== text) {
       const prev: PreviousRecord = { id, text: old.text, md5Checksum: old.md5Checksum, modifiedTime: old.modifiedTime, replacedAt: at };
       tx.objectStore('previous').put(prev);
+      // first unseen change: keep the old text as the baseline for "Wat is er veranderd" (4B); never overwrite it
+      if (!seenIds.has(id)) {
+        const seen: SeenRecord = { id, text: old.text, md5Checksum: old.md5Checksum, at: old.fetchedAt };
+        tx.objectStore('seen').put(seen);
+        seenIds.add(id);
+      }
     }
     const rec: ContentRecord = { id, text, md5Checksum: n.md5Checksum, modifiedTime: n.modifiedTime, fetchedAt: at };
     tx.objectStore('content').put(rec);
@@ -174,6 +181,7 @@ export async function runSync(drive: Drive, db: IDBPDatabase, progress: Progress
   let dropped = 0;
   for (const id of contentById.keys()) if (!isNote(id)) { tx.objectStore('content').delete(id); dropped++; }
   for (const id of previousIds) if (!isNote(id)) tx.objectStore('previous').delete(id);
+  for (const id of seenIds) if (!isNote(id)) tx.objectStore('seen').delete(id);
   for (const n of nodes.values()) {
     const o = oldById.get(n.id);
     if (!o || JSON.stringify(o) !== JSON.stringify(n)) tx.objectStore('tree').put(n);
