@@ -16,7 +16,8 @@ import { Missing, Notice, type Attempt } from './screens/parts';
 import { FolderView } from './screens/FolderView';
 import { NoteView, scrollBehavior } from './screens/NoteView';
 import { SyncView } from './screens/SyncView';
-import { ChangesView, HomeView, RecentView, SearchView, TabBar, dropSearch, type HomeData } from './views';
+import { EmptyNote, MenuIcon, SIDEBAR_QUERY, Sidebar, WIDE_QUERY, isListRoute, useMedia } from './wide';
+import { ChangesView, FavoritesView, HomeView, RecentView, SearchView, TabBar, dropSearch, type HomeData } from './views';
 import { changeCounts, loadSeenTimes, markSeen } from './seen';
 import { changedNotes, loadFetchTimes, loadReplaceTimes, loadVisit, nextVisit, parseActiveProjects, resolveProjects, saveVisit } from './home';
 
@@ -55,6 +56,28 @@ export function App() {
   const [lastAttempt, setLastAttempt] = useState<Attempt | null>(null);
   const [lines, setLines] = useState<string[]>([]);
   const [route, setRoute] = useState<Route>(() => parseRoute(location.pathname, location.hash, location.search));
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  // iPad layout (prototype vault-ipad.html): wide = list + note side by side; sidebarFixed = sidebar always visible
+  const wide = useMedia(WIDE_QUERY);
+  const sidebarFixed = useMedia(SIDEBAR_QUERY);
+  const wideRef = useRef(wide);
+  wideRef.current = wide;
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => { setMenuOpen(false); }, [route]);
+  // overlay menu (iPad portrait): focus moves into it, Escape closes it and returns focus to the menu button
+  useEffect(() => {
+    if (!menuOpen) return;
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.side .sidesearch')?.focus());
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setMenuOpen(false);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[aria-label="Toon navigatie"]')?.focus());
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [menuOpen]);
+  useEffect(() => { document.body.classList.toggle('wide', wide); }, [wide]);
   // undefined = never starred anything, so the defaults (root CLAUDE.md and MEMORY.md) apply (4A)
   const [favIds, setFavIds] = useState<string[] | undefined>(undefined);
   // 4C: when each note's text was fetched / its previous version replaced, the root MEMORY.md text, and the visit boundary
@@ -124,11 +147,13 @@ export function App() {
   const applyFocus = useCallback(() => {
     const req = focusReq.current;
     if (!req) return;
-    const el = (req.itemId && document.querySelector<HTMLElement>(`main [data-id="${CSS.escape(req.itemId)}"]`))
-      || document.querySelector<HTMLElement>('main h1');
+    // iPad: list screens live in #listpane, a note or Status in main (the reading pane)
+    const pane = wideRef.current && isListRoute(routeRef.current) ? '#listpane' : 'main';
+    const el = (req.itemId && document.querySelector<HTMLElement>(`#listpane [data-id="${CSS.escape(req.itemId)}"], main [data-id="${CSS.escape(req.itemId)}"]`))
+      || document.querySelector<HTMLElement>(pane + ' h1');
     if (!el) return; // screen not there yet (note still loading); NoteView calls again
     // search results still on their way: wait for the row we came from (SearchView calls again)
-    if (req.itemId && el.tagName === 'H1' && document.querySelector('main [aria-busy="true"]')) return;
+    if (req.itemId && el.tagName === 'H1' && document.querySelector('[aria-busy="true"]')) return;
     if (el.tagName === 'H1') el.tabIndex = -1;
     el.focus({ preventScroll: true });
     focusReq.current = null;
@@ -362,6 +387,7 @@ export function App() {
   const hasData = nodes.length > 0;
   const expired = !hasValidToken();
   const rootRoute: Route = { kind: 'folder', id: null };
+  const screenFor = (route: Route): ReactNode => {
   let screen: ReactNode;
   if (!ready) screen = <p className="sub">Laden…</p>;
   else if (route.kind === 'sync') {
@@ -379,6 +405,8 @@ export function App() {
     screen = <HomeView favorites={favorites} home={home} go={go} />;
   } else if (route.kind === 'changes') {
     screen = <ChangesView home={home} go={go} />;
+  } else if (route.kind === 'favorites') {
+    screen = <FavoritesView favorites={favorites} go={go} />;
   } else if (route.kind === 'recent') {
     screen = <RecentView recent={recent} go={go} />;
   } else if (route.kind === 'search') {
@@ -395,6 +423,29 @@ export function App() {
       ? <FolderView key={folder.id} folder={folder} isRoot={folder === rootNode} kids={children.get(folder.id) ?? []} byId={byId} mdCount={mdCount} version={version} db={dbRef} go={go} goBack={goBack} />
       : <Missing go={go} what="Deze map" />;
   }
+  return screen;
+  };
+  const screen = screenFor(route);
+
+  // iPad: the list column keeps the last list you opened (a folder, Thuis, Zoeken, …) next to the note.
+  const listRef = useRef<Route | null>(null);
+  if (isListRoute(route)) listRef.current = route;
+  const noteParent = route.kind === 'note' ? byId.get(byId.get(route.id)?.parent ?? '') : undefined;
+  const listRoute: Route = listRef.current ?? (noteParent ? { kind: 'folder', id: noteParent.parent ? noteParent.id : null } : { kind: 'home' });
+  const listPaneRef = useRef<HTMLElement>(null);
+  const readPaneRef = useRef<HTMLElement>(null);
+  const listKey = urlFor(listRoute);
+  useLayoutEffect(() => { if (wide && !popped.current) listPaneRef.current?.scrollTo(0, 0); }, [listKey, wide]);
+  // mark the open note in the list column
+  const openId = route.kind === 'note' ? route.id : '';
+  useEffect(() => {
+    if (!wide) return;
+    const pane = listPaneRef.current;
+    if (!pane) return;
+    pane.querySelectorAll('[aria-current="true"]').forEach((e) => e.removeAttribute('aria-current'));
+    if (openId) pane.querySelectorAll(`[data-id="${CSS.escape(openId)}"]`).forEach((e) => e.setAttribute('aria-current', 'true'));
+  });
+  useLayoutEffect(() => { if (wide && !(route.kind === 'note' && route.heading)) readPaneRef.current?.scrollTo(0, 0); }, [route.kind, 'id' in route ? route.id : null, wide]);
 
   const shownNode = route.kind === 'note' || route.kind === 'folder' ? (route.id ? byId.get(route.id) : undefined) : undefined;
   const showBack = ready && (route.kind === 'sync' || route.kind === 'recent' || route.kind === 'changes' || (!!shownNode && shownNode !== rootNode));
@@ -429,6 +480,42 @@ export function App() {
     if (firstTitle.current) { firstTitle.current = false; return; }
     setRouteSay(title.replace(/ – Vault$/, '') + ' geopend');
   }, [title]);
+
+  if (wide && ready && hasData) {
+    const openSearch = () => {
+      if (listRoute.kind !== 'search') go({ kind: 'search', q: lastQuery.current });
+      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#listpane input[type=search]')?.focus());
+    };
+    return (
+      <div className={'wideapp' + (sidebarFixed ? ' fixed' : ' overlay') + (menuOpen ? ' open' : '')}>
+        {(sidebarFixed || menuOpen) && (
+          <Sidebar route={route} listRoute={listRoute} go={go} root={rootNode} children={children} byId={byId} mdCount={mdCount}
+            favoriteCount={favorites.length} changeCount={home.changes.length} noteCount={noteCount}
+            lastSyncAt={lastSyncAt} busy={busy} expired={expired} update={update} openSearch={openSearch} />
+        )}
+        {!sidebarFixed && menuOpen && <div className="scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
+        <section id="listpane" className="listpane" aria-label="Lijst" ref={listPaneRef}>
+          {!sidebarFixed && (
+            <div className="panebar">
+              <button className="chip icon" onClick={() => setMenuOpen(true)} aria-label="Toon navigatie" aria-expanded={menuOpen}><MenuIcon /></button>
+            </div>
+          )}
+          {screenFor(listRoute)}
+        </section>
+        <main id="main" className="readpane" ref={readPaneRef}>
+          <div className="panebar">
+            <span className="sp" />
+            {!sidebarFixed && <button className="chip accent" onClick={update} disabled={busy} aria-label="Bijwerken vanuit Google Drive">{busy ? 'Bezig…' : expired ? 'Bijwerken ⟳' : 'Bijwerken'}</button>}
+            <button className="chip" onClick={() => go({ kind: 'sync' })} aria-label="Sync-status en log">Status</button>
+          </div>
+          {notice && <Notice notice={notice} busy={busy} retry={update} dismiss={() => setNotice(null)} />}
+          {isListRoute(route) ? <EmptyNote /> : screen}
+        </main>
+        <div className="sr" aria-live="polite" aria-atomic="true">{routeSay}</div>
+        <div className="sr" role="status" aria-atomic="true">{syncSay}</div>
+      </div>
+    );
+  }
 
   return (
     <div className={'app' + (showTabs ? ' with-tabs' : '')}>

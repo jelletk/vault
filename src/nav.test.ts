@@ -15,6 +15,8 @@ describe('routes', () => {
     expect(urlFor({ kind: 'folder', id: null })).toBe('/mappen');
     expect(parseRoute('/recent', '')).toEqual({ kind: 'recent' });
     expect(parseRoute('/veranderd', '')).toEqual({ kind: 'changes' });
+    expect(parseRoute('/favorieten', '')).toEqual({ kind: 'favorites' });
+    expect(urlFor({ kind: 'favorites' })).toBe('/favorieten');
     expect(urlFor({ kind: 'changes' })).toBe('/veranderd');
     expect(urlFor({ kind: 'search', q: 'ulm & co' })).toBe('/zoeken?q=ulm+%26+co');
     expect(parseRoute('/zoeken', '', '?q=ulm+%26+co')).toEqual({ kind: 'search', q: 'ulm & co' });

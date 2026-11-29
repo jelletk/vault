@@ -112,6 +112,18 @@ export function HomeView({ favorites, home, go }: { favorites: TreeNode[]; home:
   );
 }
 
+/* ---------------- Favorieten (iPad sidebar) ---------------- */
+
+export function FavoritesView({ favorites, go }: { favorites: TreeNode[]; go: Go }) {
+  return (
+    <section className="A">
+      <h1>Favorieten</h1>
+      <p className="sub">{favorites.length ? 'Tik in een notitie op de ster om hem toe te voegen of weg te halen.' : 'Nog geen favorieten. Tik in een notitie op de ster om hem hier te zetten.'}</p>
+      {favorites.length > 0 && <div className="list">{favorites.map((n) => <NoteRow key={n.id} n={n} go={go} />)}</div>}
+    </section>
+  );
+}
+
 /* ---------------- Wat is er veranderd (alles) ---------------- */
 
 export function ChangesView({ home, go }: { home: HomeData; go: Go }) {
