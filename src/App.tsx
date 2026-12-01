@@ -1,6 +1,6 @@
 // Vault: app state, navigation, sync and the top/bottom bars. The screens live in src/screens and src/views.tsx.
 // Reading never needs a token: everything opens from IndexedDB. A token is only for "Bijwerken".
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import type { IDBPDatabase } from 'idb';
 import { NeedTapError, accessToken, dropToken, googleReady, hasValidToken, loadGoogleScript, revokeToken, signInPopup } from './auth';
 import { createDrive } from './sync/drive';
@@ -17,6 +17,9 @@ import { FolderView } from './screens/FolderView';
 import { NoteView, scrollBehavior } from './screens/NoteView';
 import { SyncView } from './screens/SyncView';
 import { EmptyNote, MenuIcon, SIDEBAR_QUERY, Sidebar, WIDE_QUERY, isListRoute, useMedia } from './wide';
+import { maxFor, type Layout } from './columns';
+import { Divider } from './Divider';
+import { useColumns } from './useColumns';
 import { ChangesView, FavoritesView, HomeView, RecentView, SearchView, TabBar, dropSearch, type HomeData } from './views';
 import { changeCounts, loadSeenTimes, markSeen } from './seen';
 import { changedNotes, loadFetchTimes, loadReplaceTimes, loadVisit, nextVisit, parseActiveProjects, resolveProjects, saveVisit } from './home';
@@ -62,6 +65,8 @@ export function App() {
   const wide = useMedia(WIDE_QUERY);
   const sidebarFixed = useMedia(SIDEBAR_QUERY);
   const wideRef = useRef(wide);
+  const layout: Layout = sidebarFixed ? 'landscape' : 'portrait';
+  const columns = useColumns(layout);
   wideRef.current = wide;
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => { setMenuOpen(false); }, [route]);
@@ -487,13 +492,15 @@ export function App() {
       requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#listpane input[type=search]')?.focus());
     };
     return (
-      <div className={'wideapp' + (sidebarFixed ? ' fixed' : ' overlay') + (menuOpen ? ' open' : '')}>
+      <div className={'wideapp' + (sidebarFixed ? ' fixed' : ' overlay') + (menuOpen ? ' open' : '')}
+        style={{ '--side-w': columns.widths.side + 'px', '--list-w': columns.widths.list + 'px' } as CSSProperties}>
         {(sidebarFixed || menuOpen) && (
           <Sidebar route={route} listRoute={listRoute} go={go} root={rootNode} children={children} byId={byId} mdCount={mdCount}
             favoriteCount={favorites.length} changeCount={home.changes.length} noteCount={noteCount}
             lastSyncAt={lastSyncAt} busy={busy} expired={expired} update={update} openSearch={openSearch} />
         )}
         {!sidebarFixed && menuOpen && <div className="scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
+        {sidebarFixed && <Divider col="side" label="Breedte van de zijbalk" width={columns.widths.side} max={maxFor('side', layout, columns.widths, columns.viewport)} set={columns.set} />}
         <section id="listpane" className="listpane" aria-label="Lijst" ref={listPaneRef}>
           {!sidebarFixed && (
             <div className="panebar">
@@ -502,6 +509,7 @@ export function App() {
           )}
           {screenFor(listRoute)}
         </section>
+        <Divider col="list" label="Breedte van de lijst" width={columns.widths.list} max={maxFor('list', layout, columns.widths, columns.viewport)} set={columns.set} />
         <main id="main" className="readpane" ref={readPaneRef}>
           <div className="panebar">
             <span className="sp" />
