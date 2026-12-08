@@ -1,0 +1,7 @@
+.steps { padding-left: 1.2em; }
+.steps li { margin: 12px 0; list-style: none; }
+button { font: inherit; min-height: 44px; padding: 8px 14px; border-radius: 10px; border: 1px solid #168556; background: #168556; color: #fff; }
+button:disabled { background: #ccc; border-color: #ccc; color: #555; }
+#copy { background: #fff; color: #168556; }
+pre { white-space: pre-wrap; background: #f3f5f4; padding: 10px; border-radius: 8px; font-size: 14px; min-height: 4em; }
+.warn { color: #9a3412; font-weight: 600; }

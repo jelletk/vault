@@ -33,9 +33,9 @@ export default defineConfig({
       workbox: {
         cacheId: 'vault', // cache names start with "vault-", which logout and sw cleanup rely on
         globPatterns: ['**/*.{js,css,html,woff2,svg,png,webmanifest}'],
-        globIgnores: ['icons/**'],
+        globIgnores: ['icons/**', 'proef-*'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/privacy/],
+        navigateFallbackDenylist: [/^\/privacy/, /^\/proef-/],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,

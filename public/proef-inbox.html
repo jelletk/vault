@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<title>Vault – proef snel vastleggen</title>
+<link rel="stylesheet" href="/privacy.css" />
+<link rel="stylesheet" href="/proef-inbox.css" />
+</head>
+<body>
+<h1>Proef: snel vastleggen</h1>
+<p>Test of Vault met beperkte rechten (<code>drive.file</code>) een nieuw bestand in <code>_Inbox</code> kan zetten. Deze pagina leest of wijzigt geen bestaande notities.</p>
+<p id="keymiss" class="warn" hidden>De API-sleutel ontbreekt nog. Stap 2 werkt pas als die er is.</p>
+<ol class="steps">
+  <li><button id="login">1. Inloggen met beperkte rechten</button></li>
+  <li><button id="pick" disabled>2. Kies de map _Inbox</button> <span id="folder"></span></li>
+  <li><button id="create" disabled>3. Maak een testbestand</button></li>
+  <li><button id="check" disabled>4. Controleer de rechten</button></li>
+</ol>
+<p>Daarna: sluit de pagina, open hem opnieuw, doe stap 1 en dan direct stap 3 (zonder stap 2). Lukt dat, dan onthoudt Google de gekozen map.</p>
+<h2>Log</h2>
+<pre id="log" aria-live="polite"></pre>
+<button id="copy">Kopieer log</button>
+<script src="/proef-inbox.js" defer></script>
+</body>
+</html>
