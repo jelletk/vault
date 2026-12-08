@@ -54,6 +54,13 @@ describe('rendering', () => {
     expect(h).not.toContain('<b>');
     expect(h).toContain('Offerte &lt;b&gt;');
   });
+  it('makes a note path in backticks a link, leaves other code alone (fase 2)', () => {
+    expect(render('`02 Areas/Werk/MEMORY.md`')).toBe('<p><a class="wl codelink" href="/n/werk" data-nav="1"><code>02 Areas/Werk/MEMORY.md</code></a></p>\n');
+    expect(render('`MEMORY.md`', '02 Areas/Werk/X.md')).toContain('href="/n/werk"');
+    expect(render('`npm run build` `bestaat-niet.md`')).not.toContain('<a');
+    expect(render('[zie `MEMORY.md`](https://e.nl)').match(/<a /g)!.length).toBe(1); // no link inside a link
+    expect(render('`02 Areas/Werk/Offerte <b>.md`')).toContain('<code>02 Areas/Werk/Offerte &lt;b&gt;.md</code>');
+  });
   it('resolves relative links and marks unknown ones', () => {
     expect(render('[w](02%20Areas/Werk/MEMORY.md)')).toContain('href="/n/werk"');
     expect(render('[w](../../MEMORY.md)', '02 Areas/Werk/MEMORY.md')).toContain('data-nav');

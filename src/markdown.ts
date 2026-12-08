@@ -2,7 +2,7 @@
 // and every piece of text we add ourselves (file names, link labels) is escaped.
 import MarkdownIt from 'markdown-it';
 import taskLists from 'markdown-it-task-lists';
-import { resolveRelativeLink, resolveWikilink, type LinkIndex } from './sync/links';
+import { resolveCodePath, resolveRelativeLink, resolveWikilink, type LinkIndex } from './sync/links';
 import { driveUrl } from './nav';
 
 export interface RenderEnv {
@@ -99,6 +99,16 @@ md.renderer.rules.link_open = (tokens, i, _o, env: any) => {
     return `<a class="wl" href="${noteHref(node.id, heading)}" data-nav="1">`;
   }
   return `<a class="wl ext" href="${esc(driveUrl(node.id))}" target="_blank" rel="noopener noreferrer">`;
+};
+
+// A note path in backticks (`02 Areas/Werk/MEMORY.md`) opens that note, unless it already sits inside a link.
+md.renderer.rules.code_inline = (tokens, i, _o, env: any) => {
+  const code = `<code>${esc(tokens[i].content)}</code>`;
+  let depth = 0;
+  for (let k = 0; k < i; k++) depth += tokens[k].type === 'link_open' ? 1 : tokens[k].type === 'link_close' ? -1 : 0;
+  if (depth > 0 || !env?.index) return code;
+  const node = resolveCodePath(tokens[i].content, env.fromPath, env.index);
+  return node ? `<a class="wl codelink" href="${noteHref(node.id, null)}" data-nav="1">${code}</a>` : code;
 };
 
 // Images are not loaded (no network for them, CSP img-src 'self'): show the alt text instead.

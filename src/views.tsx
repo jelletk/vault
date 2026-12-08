@@ -5,6 +5,7 @@ import type { TreeNode } from './sync/types';
 import { noteTitle, urlFor, type Route, type Tab } from './nav';
 import { folderOf } from './search';
 import type { WorkerIn, WorkerOut, WorkerHit } from './search.worker';
+import type { Backlink } from './backlinks';
 import { FolderIcon, HomeIcon, SearchIcon, Tile, fmtDate } from './ui';
 
 type Go = (r: Route, replace?: boolean) => void;
@@ -184,7 +185,7 @@ export function SearchView({ q, setQ, version, byId, noteCount, go, onRendered }
       if (m.seq !== mine.current) return;
       if (m.type === 'building') setState('building');
       else if (m.type === 'error') setState('error');
-      else { setState('idle'); setResult({ q: m.q, total: m.total, hits: m.hits }); }
+      else if (m.type === 'results') { setState('idle'); setResult({ q: m.q, total: m.total, hits: m.hits }); }
     };
     listeners.add(on);
     return () => { listeners.delete(on); };
@@ -243,6 +244,50 @@ export function SearchView({ q, setQ, version, byId, noteCount, go, onRendered }
           )}
         </div>
       )}
+    </section>
+  );
+}
+
+/* ---------------- backlinks (fase 2) ---------------- */
+
+const BACKLINKS_PAGE = 20;
+
+/** "Links naar deze notitie" at the bottom of a note: other notes that link here, with the line the link is on. */
+export function Backlinks({ id, version, byId, go }: { id: string; version: number; byId: Map<string, TreeNode>; go: Go }) {
+  const [items, setItems] = useState<Backlink[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [limit, setLimit] = useState(BACKLINKS_PAGE);
+  useEffect(() => {
+    const seq = ++seqNo;
+    setItems(null); setFailed(false); setLimit(BACKLINKS_PAGE);
+    const on = (m: WorkerOut) => {
+      if (m.seq !== seq) return;
+      if (m.type === 'backlinks') setItems(m.items);
+      else if (m.type === 'error') setFailed(true);
+    };
+    listeners.add(on);
+    try { getWorker().postMessage({ type: 'backlinks', seq, version, id } satisfies WorkerIn); }
+    catch { setFailed(true); }
+    return () => { listeners.delete(on); };
+  }, [id, version]);
+
+  const shown = (items ?? []).filter((b) => byId.has(b.id));
+  if (failed) return null; // a missing extra is better than an error under every note
+  return (
+    <section className="backlinks" aria-labelledby="bl-h">
+      <h2 className="sec" id="bl-h">Links naar deze notitie{items && shown.length > 0 && <span className="n"> {shown.length}</span>}</h2>
+      {items === null ? <p className="sub">Zoeken…</p>
+        : shown.length === 0 ? <p className="sub">Geen andere notitie linkt hierheen.</p>
+        : <>
+          <div className="list">
+            {shown.slice(0, limit).map((b) => {
+              const n = byId.get(b.id)!;
+              return noteLink(n, go, 'crow blrow', <span className="ct">{noteTitle(n)}<small className="cf">{whereOf(n)}</small>
+                {b.line && <span className="bl">{b.line}</span>}</span>);
+            })}
+          </div>
+          {shown.length > limit && <button className="btn secondary" onClick={() => setLimit((l) => l + BACKLINKS_PAGE)}>Meer tonen</button>}
+        </>}
     </section>
   );
 }

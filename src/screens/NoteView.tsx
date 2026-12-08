@@ -9,6 +9,7 @@ import { noteTitle, parseRoute, type Route } from '../nav';
 import { renderMarkdown, splitFrontmatter } from '../markdown';
 import { StarIcon, fmtDate } from '../ui';
 import { Crumbs } from './parts';
+import { Backlinks } from '../views';
 
 /* ---------------- note ---------------- */
 
@@ -106,6 +107,7 @@ export function NoteView({ node, version, heading, db, index, byId, go, onRender
         {text === null && <p className="sub">Deze notitie is nog niet gedownload. Tik op Bijwerken (internet en een token nodig).</p>}
         {parsed && <div className="md" dangerouslySetInnerHTML={{ __html: parsed.html }} />}
       </article>
+      {rec && <Backlinks id={node.id} version={version} byId={byId} go={go} />}
     </section>
   );
 }

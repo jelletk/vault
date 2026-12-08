@@ -105,6 +105,7 @@ h1 { font-size: calc(30 * var(--u)); line-height: 1.1; margin: 0 0 4px; font-wei
 .md pre { background: var(--card); border-radius: 14px; box-shadow: var(--shadow); padding: 12px 14px; overflow-x: auto; margin: 0 0 14px; }
 .md pre code { background: none; padding: 0; }
 .md a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
+.md a.codelink code { color: inherit; }
 .md a.broken { color: var(--mute); text-decoration: line-through; font-weight: 500; cursor: default; }
 .md a.broken::after { content: " (niet gevonden)"; font-size: calc(11 * var(--u)); text-decoration: none; display: inline-block; }
 .md .img { color: var(--mute); font-style: italic; }
@@ -217,3 +218,9 @@ body.wide { padding: 0; overflow: hidden; height: 100vh; height: 100dvh; }
 .divider .grab.active::after, .divider .grab:focus-visible::after { background: var(--accent); opacity: 1; }
 @media (hover: hover) { .divider .grab:hover::after { background: var(--accent); opacity: 1; } }
 .emptynote { padding-top: 30vh; text-align: center; }
+
+/* fase 2: backlinks under a note */
+.backlinks { margin-top: 28px; }
+.backlinks .sec .n { color: var(--mute); font-weight: 700; }
+.blrow { display: block; }
+.bl { display: block; font-weight: 400; font-size: calc(14 * var(--u)); color: var(--mute); margin-top: 4px; overflow-wrap: anywhere; }

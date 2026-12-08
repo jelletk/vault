@@ -103,3 +103,25 @@ export function resolveRelativeLink(href: string, fromPath: string, idx: LinkInd
   const dir = out.slice(0, -1).join('/').toLowerCase();
   return (name && idx.byFullName.get(name)?.find((n) => dirOf(n.path).toLowerCase() === dir)) || null;
 }
+
+/**
+ * A path written as inline code, the way Life OS refers to notes: `01 Projects/X/MEMORY.md` (from the Life OS root),
+ * `Resources/plan.md` (from the note's folder) or `logboek-vault.md` (a name that exists only once).
+ * Only md files; anything else stays plain code.
+ */
+export function resolveCodePath(span: string, fromPath: string, idx: LinkIndex): TreeNode | null {
+  let s = span.trim().replace(/^`+|`+$/g, '');
+  if (!/\.md$/i.test(s) || s.length > 300 || /^[a-z][a-z0-9+.-]*:/i.test(s) || s.includes('\n')) return null;
+  s = s.replace(/^(Mijn Drive\/)?Life OS\//, '').replace(/^\.\//, '');
+  const key = s.slice(0, -3).toLowerCase().replace(/^\/+/, '');
+  const fromRoot = () => idx.byPath.get(key) ?? null;
+  const fromHere = () => { if (s.startsWith('/')) return null; const r = resolveRelativeLink(s.replace(/%/g, '%25'), fromPath, idx); return r?.isMd ? r : null; };
+  // a bare name means the file next to the note (a project's own MEMORY.md); a path is usually from the root
+  const hit = key.includes('/') ? fromRoot() ?? fromHere() : fromHere() ?? fromRoot();
+  if (hit) return hit;
+  if (!key.includes('/')) {
+    const same = idx.byName.get(key);
+    if (same?.length === 1) return same[0];
+  }
+  return null;
+}
