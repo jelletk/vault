@@ -93,7 +93,7 @@ export function HomeView({ favorites, home, go, status }: { favorites: TreeNode[
     <section className="A">
       <h1>Thuis</h1>
       {status && (status.expired
-        ? <button className="statusline warn" onClick={status.update} disabled={status.busy}><i aria-hidden="true" />Inloggen om bij te werken<Chevron /></button>
+        ? <button className="statusline warn" onClick={status.update} disabled={status.busy}><i aria-hidden="true" /><span>Inloggen om bij te werken{status.lastSyncAt ? <small>Laatst bijgewerkt {fmtTime(status.lastSyncAt)}</small> : null}</span><Chevron /></button>
         : <button className="statusline" onClick={() => go({ kind: 'sync' })}><i aria-hidden="true" />{status.lastSyncAt ? `Bijgewerkt ${fmtTime(status.lastSyncAt)}` : 'Nog niet bijgewerkt'}<Chevron /></button>)}
 
       {favorites.length

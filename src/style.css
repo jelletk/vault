@@ -317,10 +317,12 @@ html { -webkit-tap-highlight-color: transparent; }
 .statusline i { flex: none; width: 8px; height: 8px; border-radius: 4px; background: var(--accent); }
 .statusline.warn { color: var(--ink); font-weight: 700; }
 .statusline.warn i { background: var(--warn); }
+.statusline small { display: block; font-size: inherit; font-weight: 500; color: var(--mute); }
 .chev { flex: none; color: var(--mute); }
 .favs { display: flex; gap: 8px; margin: 6px -16px 0; padding: 4px 16px 10px; overflow-x: auto; list-style: none; scrollbar-width: none; }
 .favs::-webkit-scrollbar { display: none; }
 .favs li { flex: none; max-width: 75%; }
+.wideapp .favs { flex-wrap: wrap; margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; overflow: visible; } /* a mouse cannot swipe sideways */
 .fav { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 6px 15px; border-radius: 99px; background: var(--card); box-shadow: var(--shadow); font-weight: 700; font-size: calc(14 * var(--u)); white-space: nowrap; overflow: hidden; }
 .fav svg { flex: none; width: 18px; height: 18px; color: var(--accent-text); }
 .sechead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -332,6 +334,7 @@ html { -webkit-tap-highlight-color: transparent; }
 
 /* "Inhoud" in a note, above the tab bar */
 .fab { position: fixed; z-index: 11; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(var(--tabs-real, 62px) + var(--tabs-gap) + 12px); display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 18px; border-radius: 99px; font-weight: 700; font-size: calc(14 * var(--u)); }
+.app:has(> .fab) > main { padding-bottom: 60px; } /* the last lines scroll clear of it */
 .sheetbody .list { margin-bottom: 4px; }
 .sheetbody .crow { width: 100%; align-items: center; min-height: 52px; text-align: left; }
 .sheetbody .crow.act { justify-content: flex-start; }
