@@ -1,15 +1,16 @@
 // Bottom sheet: comes in on a spring, follows the finger 1:1 by its header, resists above its resting
 // place and closes when a flick would carry it past half its height. It can be caught mid-motion.
-import { useEffect, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { project, rubberband, spring, velocityTracker, type Spring } from './motion';
 
 const MAX_VELOCITY = 5000; // px/s; above this a jittery last sample would fling the sheet
 
-/** The app behind an open sheet is out of reach, also for VoiceOver. */
+/** The app behind an open sheet is out of reach, also for VoiceOver, and does not scroll. */
 function setInert(on: boolean) {
   const root = document.getElementById('root');
   if (root) root.inert = on;
+  document.documentElement.style.overflow = on ? 'hidden' : '';
 }
 
 /** Closes the sheet; `then` runs at once, the sheet leaves on its own. */
@@ -18,6 +19,7 @@ export type CloseSheet = (then?: () => void) => void;
 export function Sheet({ title, sub, onClose, children }: {
   title: string; sub?: string; onClose: () => void; children: (close: CloseSheet) => ReactNode;
 }) {
+  const subId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const scrim = useRef<HTMLDivElement>(null);
   const offset = useRef(0);
@@ -58,7 +60,8 @@ export function Sheet({ title, sub, onClose, children }: {
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     setInert(true);
-    panel.current?.querySelector<HTMLElement>('.sheetbody button, .sheetbody a')?.focus({ preventScroll: true });
+    const first = panel.current?.querySelector<HTMLElement>('.sheetbody [data-first]') ?? panel.current?.querySelector<HTMLElement>('.sheetbody button, .sheetbody a');
+    first?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); leave(); } };
     addEventListener('keydown', onKey, true);
     return () => {
@@ -96,11 +99,11 @@ export function Sheet({ title, sub, onClose, children }: {
   return createPortal(
     <div className="sheetlayer">
       <div className="sheetscrim" ref={scrim} onClick={() => leave()} aria-hidden="true" />
-      <div className="sheet" ref={panel} role="dialog" aria-modal="true" aria-label={title}>
+      <div className="sheet" ref={panel} role="dialog" aria-modal="true" aria-label={title} aria-describedby={sub ? subId : undefined}>
         <div className="grab" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
           <i aria-hidden="true" />
           <h2>{title}</h2>
-          {sub && <p>{sub}</p>}
+          {sub && <p id={subId}>{sub}</p>}
         </div>
         <div className="sheetbody">{children(close)}</div>
       </div>

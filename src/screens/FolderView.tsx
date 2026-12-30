@@ -41,7 +41,7 @@ export function FolderView({ folder, isRoot, kids, byId, mdCount, version, db, g
             </a>
           ))}
           {notes.map((n) => (
-            <a key={n.id} data-id={n.id} data-note="" className="crow" href={urlFor({ kind: 'note', id: n.id, heading: null })} onClick={(e) => { e.preventDefault(); open(n); }}>
+            <a key={n.id} data-id={n.id} data-note="" draggable={false} className="crow" href={urlFor({ kind: 'note', id: n.id, heading: null })} onClick={(e) => { e.preventDefault(); open(n); }}>
               <span className="ct">{noteTitle(n)}</span><span className="cm">{fmtDate(n.modifiedTime)}</span>
             </a>
           ))}
@@ -82,7 +82,7 @@ function NoteCard({ n, version, db, open }: { n: TreeNode; version: number; db: 
     return () => { alive = false; };
   }, [n.id, version, db]);
   return (
-    <a className="row" data-id={n.id} data-note="" href={urlFor({ kind: 'note', id: n.id, heading: null })} onClick={(e) => { e.preventDefault(); open(n); }}>
+    <a className="row" data-id={n.id} data-note="" draggable={false} href={urlFor({ kind: 'note', id: n.id, heading: null })} onClick={(e) => { e.preventDefault(); open(n); }}>
       <Tile iso={n.modifiedTime} />
       <div><div className="rt">{noteTitle(n)}</div><div className="rm">{fmtDate(n.modifiedTime)}</div>{text && <div className="rx">{text}</div>}</div>
     </a>

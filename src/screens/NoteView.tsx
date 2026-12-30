@@ -14,6 +14,17 @@ import { Backlinks } from '../views';
 
 /* ---------------- note ---------------- */
 
+/** A heading inside the note text. A heading called "Main" must not find the app's own <main>. */
+export const headingEl = (id: string) => document.querySelector<HTMLElement>(`.md [id="${CSS.escape(id)}"]`);
+
+/** Scrolls to a heading and, with `focus`, puts keyboard and VoiceOver there too. */
+export function goToHeading(id: string, focus = false) {
+  const el = headingEl(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: scrollBehavior() });
+  if (focus) { el.tabIndex = -1; el.focus({ preventScroll: true }); }
+}
+
 export interface Heading { id: string; text: string; level: number }
 
 interface NoteProps {
@@ -28,12 +39,14 @@ interface NoteProps {
   onHeadings: (list: Heading[]) => void;
   /** 4B: start of the current visit (fallback baseline), and "Gezien" for this note */
   since: number | undefined; onSeen: () => Promise<void>;
+  /** when it was last marked as seen, also from a list beside it */
+  seenMark: number | undefined;
 }
 
 /** 'smooth' unless the system asks for reduced motion, like the CSS does (R2-15). */
 export const scrollBehavior = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
-export function NoteView({ node, version, heading, db, index, byId, go, onRendered, github, starred, onStar, starHere, update, busy, onHeadings, since, onSeen }: NoteProps) {
+export function NoteView({ node, version, heading, db, index, byId, go, onRendered, github, starred, onStar, starHere, update, busy, onHeadings, since, onSeen, seenMark }: NoteProps) {
   // undefined = loading, null = not downloaded. Re-read on every new data version, so an open note shows
   // the synced text; the date shown is the date of that text, not of the newest tree entry (R2-1).
   const [rec, setRec] = useState<ContentRecord | null | undefined>(undefined);
@@ -49,7 +62,7 @@ export function NoteView({ node, version, heading, db, index, byId, go, onRender
       if (alive) { setRec(c ?? null); setChange(changeOf(c, s, p, since)); }
     })();
     return () => { alive = false; };
-  }, [node.id, version, db, since, seenTick]);
+  }, [node.id, version, db, since, seenTick, seenMark]);
   const text = rec === undefined ? undefined : rec === null ? null : rec.text;
   const behind = !!rec && (node.md5Checksum ? rec.md5Checksum !== node.md5Checksum : rec.modifiedTime !== node.modifiedTime);
 
@@ -65,7 +78,7 @@ export function NoteView({ node, version, heading, db, index, byId, go, onRender
     if (rec === undefined) return;
     onRendered(); // the heading exists now, so a pending focus can land (R2-12)
     if (!parsed) return;
-    if (heading) document.getElementById(heading)?.scrollIntoView();
+    if (heading) headingEl(heading)?.scrollIntoView();
     else if (history.state?.y !== undefined && window.scrollY === 0) window.scrollTo(0, history.state.y);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parsed, heading, rec === undefined]);
@@ -82,7 +95,7 @@ export function NoteView({ node, version, heading, db, index, byId, go, onRender
     if (!a) return;
     if (a.classList.contains('broken')) { e.preventDefault(); return; }
     const anchor = a.getAttribute('data-anchor');
-    if (anchor !== null) { e.preventDefault(); document.getElementById(anchor)?.scrollIntoView({ behavior: scrollBehavior() }); return; }
+    if (anchor !== null) { e.preventDefault(); goToHeading(anchor); return; }
     if (a.hasAttribute('data-nav')) {
       e.preventDefault();
       const u = new URL(a.getAttribute('href')!, location.origin);

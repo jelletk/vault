@@ -26,12 +26,14 @@ export function Drawer({ open, onClose, children }: { open: boolean; onClose: ()
     running.current = spring({ from: x.current ?? -width(), to, velocity, damping: velocity ? 0.85 : 1, response: 0.35, onUpdate: show, onDone: after });
   };
 
+  const leave = (velocity: number) => settle(-width(), velocity, () => { x.current = null; setMounted(false); });
+
   useLayoutEffect(() => {
     if (!mounted) return;
     if (x.current === null) show(-width());
     if (scrim.current) scrim.current.style.pointerEvents = open ? '' : 'none';
     if (open) settle(0);
-    else settle(-width(), speed.current.get(performance.now()), () => { x.current = null; setMounted(false); });
+    else leave(speed.current.get(performance.now()));
     speed.current.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, mounted]);
@@ -67,8 +69,9 @@ export function Drawer({ open, onClose, children }: { open: boolean; onClose: ()
     drag.current = null;
     if (!d) return;
     const v = d.on ? speed.current.get(e.timeStamp) : 0;
-    if (d.on && (x.current ?? 0) + project(v) < -width() / 2) onClose(); // the effect above takes over, at this speed
-    else if ((x.current ?? 0) !== 0 && open) settle(0, v);
+    if (!open) leave(v); // touched while on its way out: finish leaving, never stop halfway
+    else if (d.on && (x.current ?? 0) + project(v) < -width() / 2) onClose(); // the effect above takes over, at this speed
+    else if ((x.current ?? 0) !== 0) settle(0, v);
   };
   const click = (e: MouseEvent) => { if (dragged.current) { e.preventDefault(); e.stopPropagation(); dragged.current = false; } };
 

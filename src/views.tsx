@@ -18,7 +18,7 @@ export const whereOf = (n: TreeNode) => folderOf(n).split('/').filter(Boolean).j
 function noteLink(n: TreeNode, go: Go, className: string, children: ReactNode) {
   const r: Route = { kind: 'note', id: n.id, heading: null };
   return (
-    <a key={n.id} data-id={n.id} data-note="" className={className} href={urlFor(r)} onClick={(e) => { e.preventDefault(); go(r); }}>{children}</a>
+    <a key={n.id} data-id={n.id} data-note="" draggable={false} className={className} href={urlFor(r)} onClick={(e) => { e.preventDefault(); go(r); }}>{children}</a>
   );
 }
 

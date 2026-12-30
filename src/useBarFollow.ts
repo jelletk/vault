@@ -13,7 +13,8 @@ function move(y: number) {
   if (fab) fab.style.translate = y ? `0 ${Math.min(y, 76)}px` : ''; // stays on screen, moves down into the free space
 }
 
-export function useBarFollow(active: boolean) {
+/** `page` is the open note: a new one always starts with the bar in view. */
+export function useBarFollow(active: boolean, page: string) {
   useEffect(() => {
     if (!active) return;
     let offset = 0, last = window.scrollY, running: Spring | null = null, timer = 0;
@@ -25,11 +26,11 @@ export function useBarFollow(active: boolean) {
     const onScroll = () => {
       const y = window.scrollY, dy = y - last;
       last = y;
+      if (y <= 0) { running?.stop(); clearTimeout(timer); set(0); return; } // at the top the bar is always there, however you got there
       if (Math.abs(dy) > 200) return; // a jump to a heading, not a finger
       running?.stop();
       const max = document.documentElement.scrollHeight - window.innerHeight;
-      if (y > 0 && y < max) set(Math.max(0, Math.min(HIDDEN, offset + dy))); // the bounce at both ends does not count
-      else if (y <= 0) set(0);
+      if (y < max) set(Math.max(0, Math.min(HIDDEN, offset + dy))); // the bounce at the end does not count
       clearTimeout(timer);
       timer = window.setTimeout(() => rest(window.scrollY > HIDDEN && offset > HIDDEN / 2 ? HIDDEN : 0), SETTLE_MS);
     };
@@ -44,5 +45,5 @@ export function useBarFollow(active: boolean) {
       running?.stop();
       move(0);
     };
-  }, [active]);
+  }, [active, page]);
 }

@@ -21,7 +21,7 @@ import { endTransition, play, snapshot, type Move, type Snapshot } from './trans
 import { useBarFollow } from './useBarFollow';
 import { Missing, Notice, type Attempt } from './screens/parts';
 import { FolderView } from './screens/FolderView';
-import { NoteView, scrollBehavior, type Heading } from './screens/NoteView';
+import { NoteView, goToHeading, scrollBehavior, type Heading } from './screens/NoteView';
 import { Sheet } from './Sheet';
 import { Drawer } from './Drawer';
 import { useNoteActions } from './longPress';
@@ -103,7 +103,6 @@ export function App() {
   // sheets: the actions of a held note row, and the headings of the open note
   const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [headings, setHeadings] = useState<Heading[]>([]);
-  const [tocOpen, setTocOpen] = useState(false);
   useNoteActions(setActionsFor);
   const [lastAttempt, setLastAttempt] = useState<Attempt | null>(null);
   const [lines, setLines] = useState<string[]>([]);
@@ -118,7 +117,8 @@ export function App() {
   const columns = useColumns(layout);
   wideRef.current = wide;
   const [menuOpen, setMenuOpen] = useState(false);
-  useEffect(() => { setMenuOpen(false); }, [route]);
+  const [tocOpen, setTocOpen] = useState(false);
+  useEffect(() => { setMenuOpen(false); setTocOpen(false); }, [route, wide]);
   // overlay menu (iPad portrait): focus moves into it, Escape closes it and returns focus to the menu button
   useEffect(() => {
     if (!menuOpen) return;
@@ -191,7 +191,6 @@ export function App() {
   // Where keyboard/VoiceOver focus goes once the new screen is there (R2-12): the heading after opening
   // something, the card or row you came from after going back. null = leave focus alone (startup).
   const focusReq = useRef<{ itemId?: string } | null>(null);
-  const nameRef = useRef(''); // what the current screen is called
   const pending = useRef<{ move: Move; snap: Snapshot | null } | null>(null);
   /** Remembers how to animate the next route change; the copy of the old screen has to be made now. */
   const prepare = useCallback((move: Move) => {
@@ -202,7 +201,9 @@ export function App() {
     const depth = (history.state?.depth ?? 0) + (replace ? 0 : 1);
     // remember the item being opened, so going back can return focus to it
     if (!replace) history.replaceState({ ...history.state, y: window.scrollY, from: 'id' in r ? r.id : null }, '');
-    (replace ? history.replaceState : history.pushState).call(history, { depth, back: replace ? history.state?.back : nameRef.current }, '', urlFor(r));
+    // where you came from is kept as an address, never as a title: history outlives signing out
+    const back = replace ? history.state?.back : location.pathname + location.search + location.hash;
+    (replace ? history.replaceState : history.pushState).call(history, { depth, back }, '', urlFor(r));
     popped.current = false;
     focusReq.current = {};
     setRoute(r);
@@ -457,6 +458,7 @@ export function App() {
     return null;
   }, [runGithub]);
   const disconnectGithub = useCallback(async () => {
+    setToast(null); // its "Herstel" would write back what is wiped here
     ghStop.current?.abort(new SyncStoppedError());
     await ghRunning.current;
     // Notes first, key last: when the app closes halfway, GitHub is still linked and unlinking can be repeated.
@@ -481,6 +483,8 @@ export function App() {
 
   // Always possible, also while a sync runs or hangs: it stops that sync first (H2a, 15-11: "Uitloggen" stayed blocked).
   const logout = useCallback(async () => {
+    // only a run that is still going must end without a result message
+    const wasSyncing = busyRef.current || ghStop.current !== null;
     session.current++;
     stopRef.current?.abort(new SyncStoppedError());
     stopRef.current = null;
@@ -493,7 +497,7 @@ export function App() {
     setNodes([]); setLastSyncAt(null); setLastAttempt(null); setNotice(null); setFavIds(undefined);
     setFetched(new Map()); setReplaced(new Map()); setMemoryText(null); setSince(undefined); setSeenAt(new Map()); setCounts(new Map());
     dropSearch(); lastQuery.current = '';
-    outcome.current = { fetched: 0, failed: true, asked: false }; setResult(null); setToast(null); setActionsFor(null); setTocOpen(false);
+    outcome.current = { fetched: 0, failed: wasSyncing, asked: false }; setResult(null); setToast(null); setActionsFor(null); setTocOpen(false);
     busyRef.current = false; setBusy(false);
     const wiped = await wipeAll(db);
     log(wiped ? 'uitgelogd; lokale notities en caches gewist' : 'uitgelogd; het wissen van de opslag wordt bij de volgende start afgemaakt');
@@ -581,7 +585,7 @@ export function App() {
     const n = nodeOf(route.id);
     screen = n && n.isMd
       ? <NoteView key={n.id} node={n} version={version} heading={route.heading} db={dbRef} index={index} byId={byId} go={go} goBack={goBack} onRendered={applyFocus} github={!!ghLink}
-          starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} starHere={wide} update={update} busy={busy} onHeadings={setHeadings} since={since} onSeen={async () => { await seeAll([n.id]); }} />
+          starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} starHere={wide} update={update} busy={busy} onHeadings={setHeadings} since={since} seenMark={seenAt.get(n.id)} onSeen={async () => { await seeAll([n.id]); }} />
       : <Missing go={go} what="Deze notitie" />;
   } else {
     const folder = route.id ? nodeOf(route.id) : rootNode;
@@ -595,6 +599,7 @@ export function App() {
 
   const held = actionsFor ? nodeOf(actionsFor) : undefined;
   const heldFav = !!held && favList.includes(held.id);
+  const heldFolder: Route = { kind: 'folder', id: held?.parent && byId.get(held.parent)?.parent ? held.parent : null };
   const actions = held && (
     <Sheet key={held.id} title={noteTitle(held)} sub={whereOf(held)} onClose={() => setActionsFor(null)}>
       {(close) => (
@@ -605,9 +610,11 @@ export function App() {
           {home.changes.some((c) => c.node.id === held.id) && (
             <button className="crow act" onClick={() => close(() => { void seeAllUndoable([held.id]); })}><SeenIcon /><b>Als gezien markeren</b></button>
           )}
-          <button className="crow act" onClick={() => close(() => go({ kind: 'folder', id: held.parent && byId.get(held.parent)?.parent ? held.parent : null }))}>
-            <FolderIcon size={22} /><b>Toon in map</b>
-          </button>
+          {urlFor(heldFolder) !== urlFor(route) && (
+            <button className="crow act" onClick={() => close(() => go(heldFolder))}>
+              <FolderIcon size={22} /><b>Toon in map</b>
+            </button>
+          )}
           <button className="crow act" onClick={() => close(() => { navigator.clipboard.writeText(held.path).then(() => say('Pad gekopieerd'), () => say('Kopiëren lukte niet')); })}>
             <ListIcon /><b>Kopieer pad</b>
           </button>
@@ -657,7 +664,7 @@ export function App() {
     go(r, false, 'fade');
   };
   const showTabs = ready && hasData;
-  useBarFollow(showTabs && !wide && route.kind === 'note');
+  useBarFollow(showTabs && !wide && route.kind === 'note', route.kind === 'note' ? route.id : '');
   const tabsRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const el = tabsRef.current;
@@ -670,7 +677,16 @@ export function App() {
   // Page title per screen, and a polite announcement after a route change (R2-12/13).
   const title = !ready ? 'Vault' : screenTitle(route, route.kind === 'note' || route.kind === 'folder' ? (route.id ? nodeOf(route.id) : rootNode ?? undefined) : undefined, hasData);
   const screenName = title.replace(/ – Vault$/, '');
-  nameRef.current = screenName;
+  // the name on the back button, looked up now, so it is gone when the notes are
+  const cameFrom = (): string | null => {
+    const url: unknown = history.state?.depth > 0 ? history.state.back : null;
+    if (!hasData || typeof url !== 'string' || !url.startsWith('/')) return null;
+    const u = new URL(url, location.origin);
+    const r = parseRoute(u.pathname, u.hash, u.search);
+    const item = r.kind === 'note' || r.kind === 'folder' ? (r.id ? nodeOf(r.id) : rootNode ?? undefined) : undefined;
+    if ((r.kind === 'note' || r.kind === 'folder') && !item) return null;
+    return screenTitle(r, item, hasData).replace(/ – Vault$/, '');
+  };
   const [routeSay, setRouteSay] = useState('');
   const firstTitle = useRef(true);
   useEffect(() => {
@@ -724,7 +740,7 @@ export function App() {
   return (
     <div className={'app' + (showTabs ? ' with-tabs' : '')}>
       <TopBar barRef={barRef} title={screenName}
-        back={showBack ? { label: (history.state?.depth > 0 && history.state?.back) || backName, go: () => goBack(backTo) } : null}>
+        back={showBack ? { label: cameFrom() ?? backName, go: () => goBack(backTo) } : null}>
         {ready && route.kind === 'home' && hasData && (
           <button className={'barbtn glass' + (busy ? ' busy' : '')} onClick={update} disabled={busy} aria-label="Notities bijwerken"><SyncIcon /></button>
         )}
@@ -744,7 +760,7 @@ export function App() {
           {(close) => (
             <div className="list">
               {headings.map((h) => (
-                <button key={h.id} className={'crow toc l' + h.level} onClick={() => close(() => document.getElementById(h.id)?.scrollIntoView({ behavior: scrollBehavior() }))}>
+                <button key={h.id} className={'crow toc l' + h.level} onClick={() => close(() => goToHeading(h.id, true))}>
                   <span className="ct">{h.text}</span><Chevron />
                 </button>
               ))}

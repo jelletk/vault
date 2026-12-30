@@ -47,7 +47,7 @@ export function SyncView({ nodes, lastSyncAt, lastAttempt, busy, lines, update, 
         <Sheet title="Uitloggen?" sub={wiped} onClose={() => setConfirm(false)}>
           {(close) => <>
             <button className="btn danger" onClick={() => close(logout)}>Uitloggen en wissen</button>
-            <button className="btn secondary" onClick={() => close()}>Annuleer</button>
+            <button className="btn secondary" data-first="" onClick={() => close()}>Annuleer</button>
           </>}
         </Sheet>
       )}

@@ -29,18 +29,20 @@ export function SyncPill({ pill }: { pill: Pill }) {
 
 export interface ToastData { id: number; text: string; undo?: () => void }
 
-const UNDO_MS = 5000, PLAIN_MS = 2800;
+const UNDO_MS = 8000, PLAIN_MS = 2800;
 
 export function Toast({ toast, dismiss }: { toast: ToastData | null; dismiss: () => void }) {
+  const [held, setHeld] = useState(false);
+  useEffect(() => { setHeld(false); }, [toast]);
   useEffect(() => {
-    if (!toast) return;
+    if (!toast || held) return;
     const t = setTimeout(dismiss, toast.undo ? UNDO_MS : PLAIN_MS);
     return () => clearTimeout(t);
-  }, [toast, dismiss]);
+  }, [toast, held, dismiss]);
   return (
     <div className="toastslot" role="status">
       {toast && (
-        <div className="toast glass" key={toast.id}>
+        <div className="toast glass" key={toast.id} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
           <span>{toast.text}</span>
           {toast.undo && <button onClick={() => { toast.undo!(); dismiss(); }}>Herstel</button>}
         </div>
