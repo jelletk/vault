@@ -2,6 +2,7 @@
 import { useState, type FormEvent } from 'react';
 import { checkGithub, type GithubLink } from '../github';
 import type { GithubHead } from '../sync/githubSync';
+import { TRIAL_FOLDER } from '../sync/source';
 
 const DEFAULT_REPO = 'jelletk/life-os-proef';
 const KEY_URL = 'https://github.com/settings/personal-access-tokens/new?name=vault-proef&contents=read&expires_in=90';
@@ -29,7 +30,7 @@ export function GithubPanel({ link, head, count, busy, connect, disconnect }: Gi
     return (
       <div className="ghpanel">
         <h2 className="sec">GitHub</h2>
-        <p className="sub">Gekoppeld aan {link.repo}, alleen lezen. {count} {count === 1 ? 'notitie' : 'notities'} van GitHub.{head ? ` Laatst gecontroleerd ${new Date(head.at).toLocaleString('nl-NL')}.` : ''}</p>
+        <p className="sub">Gekoppeld aan {link.repo}, alleen lezen. {count} {count === 1 ? 'notitie' : 'notities'} van GitHub.{/-proef$/i.test(link.repo) ? ` Ze staan in de map ${TRIAL_FOLDER}.` : ''}{head ? ` Laatst gecontroleerd ${new Date(head.at).toLocaleString('nl-NL')}.` : ''}</p>
         <button className="btn secondary" onClick={() => { setRepo(link.repo); setReplacing(true); }}>Nieuwe sleutel</button>
         <button className="btn secondary" onClick={disconnect}>GitHub ontkoppelen</button>
       </div>

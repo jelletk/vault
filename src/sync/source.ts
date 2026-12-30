@@ -12,6 +12,20 @@ export function externalUrl(id: string): string {
   return `https://github.com/${[owner, repo, 'blob', 'HEAD', ...path].map(encodeURIComponent).join('/')}`;
 }
 
+export const TRIAL_FOLDER = 'Proef GitHub';
+/**
+ * A trial repo (name ends in "-proef") holds made-up notes under real names, such as MEMORY.md. They get a
+ * folder of their own, so they never hide a real note. Only the shown tree changes: ids and stored texts do not.
+ */
+export function placeTrial(github: TreeNode[]): TreeNode[] {
+  const root = github.find((n) => n.parent === null);
+  if (!root || !/-proef$/i.test(root.id)) return github;
+  const top: TreeNode = { ...root, id: root.id + '/' };
+  return [top, ...github.map((n) => n === root
+    ? { ...n, name: TRIAL_FOLDER, parent: top.id, path: TRIAL_FOLDER }
+    : { ...n, path: TRIAL_FOLDER + '/' + n.path })];
+}
+
 export interface Merged {
   nodes: TreeNode[];
   /** Drive id -> GitHub id, for notes that exist in both places. */

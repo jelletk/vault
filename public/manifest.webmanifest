@@ -1,6 +1,6 @@
 {
-  "name": "Vault proef",
-  "short_name": "Vault proef",
+  "name": "Vault",
+  "short_name": "Vault",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

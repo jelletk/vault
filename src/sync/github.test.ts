@@ -5,7 +5,8 @@ import { FakeDrive } from './fakeDrive';
 import { FakeGithub } from './fakeGithub';
 import { GH_BATCH, batches, createGithub } from './github';
 import { DATES_FILE, GH_TREE, forgetGithub, runGithubSync } from './githubSync';
-import { externalUrl, followFavorites, ghId, mergeTrees } from './source';
+import { TRIAL_FOLDER, externalUrl, followFavorites, ghId, mergeTrees } from './source';
+import { buildLinkIndex, resolveWikilink } from './links';
 import { loadContent, loadMerged, loadPrevious, loadSeen, openVault } from './db';
 import { runSync } from './sync';
 import { checkGithub } from '../github';
@@ -105,6 +106,31 @@ describe('Drive and GitHub together', () => {
     expect(m.nodes.some((x) => x.id.startsWith('gh:'))).toBe(false);
     expect((await db.getAllKeys('content')).sort()).toEqual(['d1', 'd2']);
     expect(followFavorites([ghId('o/r', 'Financiën/MEMORY.md')], m)).toEqual(['d1']);
+  });
+  it('a trial repo gets its own folder and hides nothing', async () => {
+    gh = new FakeGithub('o/life-os-proef');
+    const d = await both(); d.put('m', 'MEMORY.md', 'root', { text: 'echt' }); gh.put('MEMORY.md', 'nep');
+    await runSync(d, db); await sync();
+    const { nodes, alias } = await loadMerged(db);
+    expect(alias.size).toBe(0);
+    expect(nodes.filter((x) => x.parent === null).map((x) => x.id)).toEqual(['root']);
+    expect(nodes.filter((x) => x.parent === 'root').map((x) => x.name).sort()).toEqual(['Financiën'.normalize('NFD'), 'MEMORY.md', TRIAL_FOLDER].sort());
+    const ids = new Set(nodes.map((x) => x.id));
+    expect(ids.size).toBe(nodes.length);
+    expect(nodes.every((x) => x.parent === null || ids.has(x.parent))).toBe(true);
+    const nep = nodes.find((x) => x.path === TRIAL_FOLDER + '/MEMORY.md')!;
+    expect((await loadContent(db, nep.id))?.text).toBe('nep');
+    expect(externalUrl(nep.id)).toBe('https://github.com/o/life-os-proef/blob/HEAD/MEMORY.md');
+    const idx = buildLinkIndex(nodes);
+    expect(resolveWikilink('MEMORY', '02 Areas/Werk/x.md', idx).node?.id).toBe('m');
+    expect(resolveWikilink('MEMORY', nep.path, idx).node?.id).toBe(nep.id);
+    await forgetGithub(db);
+    expect((await loadMerged(db)).nodes.some((x) => x.path.startsWith(TRIAL_FOLDER))).toBe(false);
+  });
+  it('a trial repo also works without Drive', async () => {
+    gh = new FakeGithub('o/life-os-proef'); gh.put('A/b.md', 'x'); await sync();
+    const { nodes } = await loadMerged(db);
+    expect(nodes.map((x) => x.path).sort()).toEqual(['', TRIAL_FOLDER, TRIAL_FOLDER + '/A', TRIAL_FOLDER + '/A/b.md']);
   });
   it('works with only one of the two', () => {
     expect(mergeTrees([], []).nodes).toEqual([]);
