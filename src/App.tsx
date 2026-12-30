@@ -13,9 +13,10 @@ import { createGithub } from './sync/github';
 import { GH_HEAD, forgetGithub, runGithubSync, type GithubHead } from './sync/githubSync';
 import { followFavorites, isGithubId } from './sync/source';
 import type { SyncStats, TreeNode } from './sync/types';
-import { parseRoute, screenTitle, tabOf, urlFor, type Route, type Tab } from './nav';
+import { parseRoute, screenTitle, splitPrefix, tabOf, urlFor, type Route, type Tab } from './nav';
 import { defaultFavorites, favoriteNotes, loadFavorites, recentNotes, saveFavorites, toggleFavorite } from './lists';
-import { Back } from './ui';
+import { AccountIcon, StarIcon, SyncIcon } from './ui';
+import { TopBar } from './TopBar';
 import { Missing, Notice, type Attempt } from './screens/parts';
 import { FolderView } from './screens/FolderView';
 import { NoteView, scrollBehavior } from './screens/NoteView';
@@ -39,11 +40,6 @@ function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 const LOCAL_MS = 10_000;
 
 /* ---------------- small helpers ---------------- */
-
-/** Lives in the fixed top bar, which hides while scrolling down and returns on a short scroll up. */
-function BackButton({ onClick }: { onClick: () => void }) {
-  return <button className="back" onClick={onClick}><i><Back /></i>Terug</button>;
-}
 
 /* ---------------- app ---------------- */
 
@@ -185,11 +181,12 @@ export function App() {
   // Where keyboard/VoiceOver focus goes once the new screen is there (R2-12): the heading after opening
   // something, the card or row you came from after going back. null = leave focus alone (startup).
   const focusReq = useRef<{ itemId?: string } | null>(null);
+  const nameRef = useRef(''); // what the current screen is called
   const go = useCallback((r: Route, replace = false) => {
     const depth = (history.state?.depth ?? 0) + (replace ? 0 : 1);
     // remember the item being opened, so going back can return focus to it
     if (!replace) history.replaceState({ ...history.state, y: window.scrollY, from: 'id' in r ? r.id : null }, '');
-    (replace ? history.replaceState : history.pushState).call(history, { depth }, '', urlFor(r));
+    (replace ? history.replaceState : history.pushState).call(history, { depth, back: replace ? history.state?.back : nameRef.current }, '', urlFor(r));
     popped.current = false;
     focusReq.current = {};
     setRoute(r);
@@ -518,23 +515,7 @@ export function App() {
     return () => { document.removeEventListener('visibilitychange', quiet); removeEventListener('online', quiet); };
   }, [ready, runGithub]);
 
-  /* --- top bar: back button + hide on scroll down, show on a short scroll up --- */
-  const [barHidden, setBarHidden] = useState(false);
-  useEffect(() => {
-    let last = window.scrollY, acc = 0;
-    const onScroll = () => {
-      const y = window.scrollY, dy = y - last; last = y;
-      if (y < 60) { acc = 0; setBarHidden(false); return; }
-      if ((dy > 0) !== (acc > 0)) acc = 0; // direction changed
-      acc += dy;
-      if (acc > 12) setBarHidden(true);
-      else if (acc < -24) setBarHidden(false);
-    };
-    addEventListener('scroll', onScroll, { passive: true });
-    return () => removeEventListener('scroll', onScroll);
-  }, []);
-  useEffect(() => { setBarHidden(false); }, [route.kind, 'id' in route ? route.id : null]);
-
+  /* --- top bar --- */
   // The bar may wrap to more rows at large text sizes (R2-14); the page padding follows its real height.
   const barRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -567,7 +548,7 @@ export function App() {
       </section>
     );
   } else if (route.kind === 'home') {
-    screen = <HomeView favorites={favorites} home={home} go={go} />;
+    screen = <HomeView favorites={favorites} home={home} go={go} status={wide ? null : { lastSyncAt, busy, expired, update }} />;
   } else if (route.kind === 'changes') {
     screen = <ChangesView home={home} go={go} />;
   } else if (route.kind === 'favorites') {
@@ -580,7 +561,7 @@ export function App() {
     const n = nodeOf(route.id);
     screen = n && n.isMd
       ? <NoteView key={n.id} node={n} version={version} heading={route.heading} db={dbRef} index={index} byId={byId} go={go} goBack={goBack} onRendered={applyFocus} github={!!ghLink}
-          starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} since={since} onSeen={async () => { await seeAll([n.id]); }} />
+          starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} starHere={wide} update={update} busy={busy} since={since} onSeen={async () => { await seeAll([n.id]); }} />
       : <Missing go={go} what="Deze notitie" />;
   } else {
     const folder = route.id ? nodeOf(route.id) : rootNode;
@@ -617,6 +598,11 @@ export function App() {
   const backTo: Route = route.kind === 'recent' || route.kind === 'changes' || route.kind === 'sync' ? { kind: 'home' }
     : shownNode?.parent && byId.get(shownNode.parent)?.parent ? { kind: 'folder', id: shownNode.parent } : rootRoute;
 
+  const backName = backTo.kind === 'home' ? 'Thuis' : backTo.kind === 'folder' && backTo.id ? splitPrefix(byId.get(backTo.id)?.name ?? 'Map').label : 'Life OS';
+  const barNote = ready && route.kind === 'note' && shownNode?.isMd ? shownNode : undefined;
+  // the account button: on the start screen of each tab, and as long as there are no notes yet
+  const tabRoot = route.kind !== 'sync' && (!hasData || route.kind === 'home' || route.kind === 'search' || (route.kind === 'folder' && (!route.id || shownNode === rootNode)));
+
   // Bottom tab bar (direction A prototype): a note keeps the tab it was opened from.
   const tabRef = useRef<Tab>('home');
   const tab = tabOf(route, tabRef.current);
@@ -638,12 +624,14 @@ export function App() {
 
   // Page title per screen, and a polite announcement after a route change (R2-12/13).
   const title = !ready ? 'Vault' : screenTitle(route, route.kind === 'note' || route.kind === 'folder' ? (route.id ? nodeOf(route.id) : rootNode ?? undefined) : undefined, hasData);
+  const screenName = title.replace(/ – Vault$/, '');
+  nameRef.current = screenName;
   const [routeSay, setRouteSay] = useState('');
   const firstTitle = useRef(true);
   useEffect(() => {
     document.title = title;
     if (firstTitle.current) { firstTitle.current = false; return; }
-    setRouteSay(title.replace(/ – Vault$/, '') + ' geopend');
+    setRouteSay(screenName + ' geopend');
   }, [title]);
 
   if (wide && ready && hasData) {
@@ -688,17 +676,16 @@ export function App() {
 
   return (
     <div className={'app' + (showTabs ? ' with-tabs' : '')}>
-      {/* Focus inside the hidden bar brings it back (keyboard, VoiceOver); touch scrolling is unchanged (R2-12). */}
-      <header className={'topbar' + (barHidden ? ' hidden' : '')} onFocus={() => setBarHidden(false)}>
-        <div className="in" ref={barRef}>
-        {showBack
-          ? <BackButton onClick={() => goBack(backTo)} />
-          : <button className="chip" onClick={() => go({ kind: 'home' })} aria-label="Naar Thuis">Vault</button>}
-        <span className="sp" />
-        {hasData && <button className="chip accent" onClick={update} disabled={busy} aria-label="Notities bijwerken">{busy ? 'Bezig…' : expired ? 'Inloggen' : 'Bijwerken'}</button>}
-        <button className="chip" onClick={() => go({ kind: 'sync' })} aria-label="Sync-status en log">Status</button>
-        </div>
-      </header>
+      <TopBar barRef={barRef} title={screenName}
+        back={showBack ? { label: (history.state?.depth > 0 && history.state?.back) || backName, go: () => goBack(backTo) } : null}>
+        {ready && route.kind === 'home' && hasData && (
+          <button className={'barbtn glass' + (busy ? ' busy' : '')} onClick={update} disabled={busy} aria-label="Notities bijwerken"><SyncIcon /></button>
+        )}
+        {barNote && (
+          <button className={'barbtn glass star' + (favList.includes(barNote.id) ? ' on' : '')} onClick={() => toggleFav(barNote.id)} aria-pressed={favList.includes(barNote.id)} aria-label="Favoriet"><StarIcon on={favList.includes(barNote.id)} /></button>
+        )}
+        {ready && tabRoot && <button className="barbtn glass" onClick={() => go({ kind: 'sync' })} aria-label="Account en status"><AccountIcon /></button>}
+      </TopBar>
       {notice && ready && <Notice notice={notice} busy={busy} retry={update} dismiss={() => setNotice(null)} />}
       <main id="main">{screen}</main>
       {showTabs && <TabBar tab={tab} onTab={onTab} barRef={tabsRef} />}

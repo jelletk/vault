@@ -20,6 +20,8 @@ interface NoteProps {
   /** true when a repo is linked: then a note says where it comes from */
   github: boolean;
   starred: boolean; onStar: () => void;
+  /** On the phone the star sits in the top bar, not above the note. */
+  starHere: boolean; update: () => void; busy: boolean;
   /** 4B: start of the current visit (fallback baseline), and "Gezien" for this note */
   since: number | undefined; onSeen: () => Promise<void>;
 }
@@ -27,7 +29,7 @@ interface NoteProps {
 /** 'smooth' unless the system asks for reduced motion, like the CSS does (R2-15). */
 export const scrollBehavior = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
-export function NoteView({ node, version, heading, db, index, byId, go, onRendered, github, starred, onStar, since, onSeen }: NoteProps) {
+export function NoteView({ node, version, heading, db, index, byId, go, onRendered, github, starred, onStar, starHere, update, busy, since, onSeen }: NoteProps) {
   // undefined = loading, null = not downloaded. Re-read on every new data version, so an open note shows
   // the synced text; the date shown is the date of that text, not of the newest tree entry (R2-1).
   const [rec, setRec] = useState<ContentRecord | null | undefined>(undefined);
@@ -86,7 +88,7 @@ export function NoteView({ node, version, heading, db, index, byId, go, onRender
         {(parsed ? !parsed.hasH1 : text === null) && <h1>{noteTitle(node)}</h1>}
         <div className="metarow">
           <p className="meta">Gewijzigd {fmtDate(rec?.modifiedTime || node.modifiedTime)}{github ? ` · ${isGithubId(node.id) ? 'GitHub' : 'Drive'}` : ''}</p>
-          <button className={'star' + (starred ? ' on' : '')} onClick={onStar} aria-pressed={starred} aria-label="Favoriet"><StarIcon on={starred} /></button>
+          {starHere && <button className={'star' + (starred ? ' on' : '')} onClick={onStar} aria-pressed={starred} aria-label="Favoriet"><StarIcon on={starred} /></button>}
         </div>
         {change && (
           <details className="changes" open>
@@ -102,12 +104,17 @@ export function NoteView({ node, version, heading, db, index, byId, go, onRender
           </details>
         )}
         <div className="sr" role="status">{seenSay}</div>
-        {behind && <p className="sub">Er staat een nieuwere versie in {isGithubId(node.id) ? 'GitHub' : 'Google Drive'} die nog niet is opgehaald. Tik op Bijwerken.</p>}
+        {behind && (
+          <div className="behind">
+            <p className="sub">Er staat een nieuwere versie in {isGithubId(node.id) ? 'GitHub' : 'Google Drive'} die nog niet is opgehaald.</p>
+            <button className="btn" onClick={update} disabled={busy}>{busy ? 'Bezig…' : 'Nu ophalen'}</button>
+          </div>
+        )}
         {parsed?.front && (
           <details className="fm"><summary><span>Frontmatter</span></summary><pre>{parsed.front}</pre></details>
         )}
         {text === undefined && <p className="sub">Laden…</p>}
-        {text === null && <p className="sub">Deze notitie is nog niet gedownload. Tik op Bijwerken (internet en een token nodig).</p>}
+        {text === null && <p className="sub">Deze notitie is nog niet gedownload. Werk bij op Thuis (internet en een token nodig).</p>}
         {parsed && <div className="md" dangerouslySetInnerHTML={{ __html: parsed.html }} />}
       </article>
       {rec && <Backlinks id={node.id} version={version} byId={byId} go={go} />}

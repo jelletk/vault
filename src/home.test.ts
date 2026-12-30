@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
-import { VISIT_GAP_MS, changedNotes, loadFetchTimes, loadReplaceTimes, loadVisit, nextVisit, parseActiveProjects, resolveProjects, saveVisit } from './home';
+import { VISIT_GAP_MS, changedNotes, loadFetchTimes, loadReplaceTimes, loadVisit, nextVisit, parseActiveProjects, resolveProjects, saveVisit, dayGroup } from './home';
 import { openVault } from './sync/db';
 import type { TreeNode } from './sync/types';
 
@@ -81,5 +81,15 @@ describe('Active Projects', () => {
     ];
     const r = resolveProjects(parseActiveProjects(memory)!, nodes);
     expect(r.map((x) => [x.folder?.id ?? null, x.memory?.id ?? null])).toEqual([['i', 'im'], ['v', 'vm'], ['c', null], [null, null], [null, null]]);
+  });
+});
+
+describe('dagkoppen op Thuis', () => {
+  it('telt in kalenderdagen, niet in 24 uur', () => {
+    const now = new Date(2026, 11, 30, 0, 30).getTime();
+    expect(dayGroup(new Date(2026, 11, 30, 0, 1).getTime(), now)).toBe('Vandaag');
+    expect(dayGroup(new Date(2026, 11, 29, 23, 59).getTime(), now)).toBe('Gisteren');
+    expect(dayGroup(new Date(2026, 11, 29, 0, 0).getTime(), now)).toBe('Gisteren');
+    expect(dayGroup(new Date(2026, 11, 28, 23, 59).getTime(), now)).toBe('Eerder');
   });
 });

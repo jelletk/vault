@@ -1,12 +1,12 @@
 // Package 4A screens: Thuis (favorites + recent for now; 4C adds changes and Active Projects), Recent, Zoeken, and the tab bar.
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
-import type { Change, ProjectCard } from './home';
+import { dayGroup, type Change, type DayGroup, type ProjectCard } from './home';
 import type { TreeNode } from './sync/types';
 import { noteTitle, urlFor, type Route, type Tab } from './nav';
 import { folderOf } from './search';
 import type { WorkerIn, WorkerOut, WorkerHit } from './search.worker';
 import type { Backlink } from './backlinks';
-import { FolderIcon, HomeIcon, SearchIcon, Tile, fmtDate } from './ui';
+import { Chevron, FolderIcon, HomeIcon, SearchIcon, StarIcon, Tile, fmtDate } from './ui';
 
 type Go = (r: Route, replace?: boolean) => void;
 
@@ -18,7 +18,7 @@ export const whereOf = (n: TreeNode) => folderOf(n).split('/').filter(Boolean).j
 function noteLink(n: TreeNode, go: Go, className: string, children: ReactNode) {
   const r: Route = { kind: 'note', id: n.id, heading: null };
   return (
-    <a key={n.id} data-id={n.id} className={className} href={urlFor(r)} onClick={(e) => { e.preventDefault(); go(r); }}>{children}</a>
+    <a key={n.id} data-id={n.id} data-note="" className={className} href={urlFor(r)} onClick={(e) => { e.preventDefault(); go(r); }}>{children}</a>
   );
 }
 
@@ -32,7 +32,7 @@ export function NoteRow({ n, go }: { n: TreeNode; go: Go }) {
 
 /* ---------------- Thuis ---------------- */
 
-const HOME_CHANGES = 5;
+const HOME_CHANGES = 6;
 const fmtTime = (ms: number) => {
   const d = new Date(ms), today = new Date();
   const same = d.toDateString() === today.toDateString();
@@ -47,13 +47,11 @@ function Counts({ n }: { n?: { added: number; removed: number } }) {
   return <span className="count"><span className="plus">+{n.added}</span> <span className="min">−{n.removed}</span><span className="sr"> regels</span></span>;
 }
 
-function ChangeCard({ c, go, n }: { c: Change; go: Go; n?: { added: number; removed: number } }) {
-  return noteLink(c.node, go, 'row', <>
-    <Tile iso={new Date(c.at).toISOString()} />
-    <div>
-      <div className="rt">{noteTitle(c.node)}</div>
-      <div className="rm"><span className="badge">{label(c, n)}</span> <Counts n={n} /> {whereOf(c.node)}</div>
-    </div>
+/** A changed note on Thuis: title, what kind of change and in which folder. */
+function ChangeRow({ c, go, n }: { c: Change; go: Go; n?: { added: number; removed: number } }) {
+  return noteLink(c.node, go, 'crow row2', <>
+    <span className="ct">{noteTitle(c.node)}<small className="cf"><span className="badge">{label(c, n)}</span> <Counts n={n} /> · {folderOf(c.node).split('/').filter(Boolean).pop() ?? 'Life OS'}</small></span>
+    <Chevron />
   </>);
 }
 
@@ -78,19 +76,41 @@ export interface HomeData {
   allSeen: () => void;
 }
 
-export function HomeView({ favorites, home, go }: { favorites: TreeNode[]; home: HomeData; go: Go }) {
-  const today = new Date().toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
+/** The line under "Thuis" on the phone: when the notes were fetched; a tap opens Status, or signs in again. */
+export interface HomeStatus { lastSyncAt: number | null; busy: boolean; expired: boolean; update: () => void }
+
+export function HomeView({ favorites, home, go, status }: { favorites: TreeNode[]; home: HomeData; go: Go; status: HomeStatus | null }) {
   const { changes, since, projects } = home;
   const toChanges = (e: MouseEvent) => { e.preventDefault(); go({ kind: 'changes' }); };
   const toRecent = (e: MouseEvent) => { e.preventDefault(); go({ kind: 'recent' }); };
+  const days: [DayGroup, Change[]][] = [];
+  for (const c of changes.slice(0, HOME_CHANGES)) {
+    const day = dayGroup(c.at);
+    if (days.at(-1)?.[0] !== day) days.push([day, []]);
+    days.at(-1)![1].push(c);
+  }
   return (
     <section className="A">
       <h1>Thuis</h1>
-      <p className="sub">{today[0].toUpperCase() + today.slice(1)}</p>
+      {status && (status.expired
+        ? <button className="statusline warn" onClick={status.update} disabled={status.busy}><i aria-hidden="true" />Inloggen om bij te werken<Chevron /></button>
+        : <button className="statusline" onClick={() => go({ kind: 'sync' })}><i aria-hidden="true" />{status.lastSyncAt ? `Bijgewerkt ${fmtTime(status.lastSyncAt)}` : 'Nog niet bijgewerkt'}<Chevron /></button>)}
 
-      <h2 className="sec">Wat is er veranderd {changes.length > 0 && <span className="badge">{changes.length} nieuw</span>}</h2>
+      {favorites.length
+        ? <ul className="favs" aria-label="Favorieten">{favorites.map((n) => <li key={n.id}>{noteLink(n, go, 'fav', <><StarIcon on />{noteTitle(n)}</>)}</li>)}</ul>
+        : <p className="sub">Nog geen favorieten. Tik in een notitie op de ster om hem hier te zetten.</p>}
+
+      <div className="sechead">
+        <h2 className="sec">Veranderd</h2>
+        {changes.length > 0 && <button className="textbtn" onClick={home.allSeen}>Alles gezien</button>}
+      </div>
       {changes.length
-        ? <div>{changes.slice(0, HOME_CHANGES).map((c) => <ChangeCard key={c.node.id} c={c} go={go} n={home.counts.get(c.node.id)} />)}</div>
+        ? days.map(([day, list]) => (
+          <div key={day}>
+            <h3 className="daylbl">{day}</h3>
+            <div className="list">{list.map((c) => <ChangeRow key={c.node.id} c={c} go={go} n={home.counts.get(c.node.id)} />)}</div>
+          </div>
+        ))
         : <p className="sub">{since === undefined ? 'Vanaf je volgende bezoek zie je hier wat er sindsdien in Life OS is veranderd.' : `Niets nieuw sinds ${fmtTime(since)}.`}</p>}
       <p className="links">
         {changes.length > HOME_CHANGES && <a className="more" href={urlFor({ kind: 'changes' })} onClick={toChanges}>Alle {changes.length} wijzigingen</a>}
@@ -101,14 +121,6 @@ export function HomeView({ favorites, home, go }: { favorites: TreeNode[]; home:
       {projects && projects.length
         ? <div>{projects.map((p) => <ProjectCardView key={p.name} p={p} go={go} />)}</div>
         : <p className="sub">Geen sectie "Active Projects" gevonden in de MEMORY.md van Life OS. Kijk via <a className="more" href={urlFor({ kind: 'folder', id: null })} onClick={(e) => { e.preventDefault(); go({ kind: 'folder', id: null }); }}>Mappen</a> of Zoeken.</p>}
-
-      <h2 className="sec">Favorieten</h2>
-      {favorites.length
-        ? <div>{favorites.map((n) => noteLink(n, go, 'row', <>
-            <Tile iso={n.modifiedTime} />
-            <div><div className="rt">{noteTitle(n)}</div><div className="rm">{whereOf(n)}</div></div>
-          </>))}</div>
-        : <p className="sub">Nog geen favorieten. Tik in een notitie op de ster om hem hier te zetten.</p>}
     </section>
   );
 }

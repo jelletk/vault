@@ -9,7 +9,7 @@ import { previewOf } from '../markdown';
 import { FolderIcon, Tile, fmtDate } from '../ui';
 import { Crumbs } from './parts';
 
-const CARD_LIMIT = 5; // up to this many entries a folder shows cards; more than that gets compact rows (Jelle, 7-11; was 12). The root always shows cards.
+const CARD_LIMIT = 5; // up to this many entries a folder shows cards; more than that gets compact rows (Jelle, 7-11; was 12). The root is always a list (Jelle, 30-12).
 
 /* ---------------- folder ---------------- */
 
@@ -20,7 +20,7 @@ interface FolderProps {
 
 export function FolderView({ folder, isRoot, kids, byId, mdCount, version, db, go, goBack }: FolderProps) {
   const { folders, notes, others } = useMemo(() => listFolder(kids), [kids]);
-  const cards = isRoot || folders.length + notes.length <= CARD_LIMIT;
+  const cards = !isRoot && folders.length + notes.length <= CARD_LIMIT;
   const title = isRoot ? 'Life OS' : splitPrefix(folder.name).label;
   const open = (n: TreeNode) => go(n.isFolder ? { kind: 'folder', id: n.id } : { kind: 'note', id: n.id, heading: null });
   return (
@@ -41,7 +41,7 @@ export function FolderView({ folder, isRoot, kids, byId, mdCount, version, db, g
             </a>
           ))}
           {notes.map((n) => (
-            <a key={n.id} data-id={n.id} className="crow" href={urlFor({ kind: 'note', id: n.id, heading: null })} onClick={(e) => { e.preventDefault(); open(n); }}>
+            <a key={n.id} data-id={n.id} data-note="" className="crow" href={urlFor({ kind: 'note', id: n.id, heading: null })} onClick={(e) => { e.preventDefault(); open(n); }}>
               <span className="ct">{noteTitle(n)}</span><span className="cm">{fmtDate(n.modifiedTime)}</span>
             </a>
           ))}
@@ -82,7 +82,7 @@ function NoteCard({ n, version, db, open }: { n: TreeNode; version: number; db: 
     return () => { alive = false; };
   }, [n.id, version, db]);
   return (
-    <a className="row" data-id={n.id} href={urlFor({ kind: 'note', id: n.id, heading: null })} onClick={(e) => { e.preventDefault(); open(n); }}>
+    <a className="row" data-id={n.id} data-note="" href={urlFor({ kind: 'note', id: n.id, heading: null })} onClick={(e) => { e.preventDefault(); open(n); }}>
       <Tile iso={n.modifiedTime} />
       <div><div className="rt">{noteTitle(n)}</div><div className="rm">{fmtDate(n.modifiedTime)}</div>{text && <div className="rx">{text}</div>}</div>
     </a>

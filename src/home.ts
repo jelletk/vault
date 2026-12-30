@@ -36,6 +36,16 @@ export async function saveVisit(db: IDBPDatabase, s: VisitState): Promise<void> 
 
 /* ---------------- what changed ---------------- */
 
+export type DayGroup = 'Vandaag' | 'Gisteren' | 'Eerder';
+/** Which heading a change falls under on Thuis, by calendar day on this device. */
+export function dayGroup(at: number, now = Date.now()): DayGroup {
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  if (at >= day.getTime()) return 'Vandaag';
+  day.setDate(day.getDate() - 1);
+  return at >= day.getTime() ? 'Gisteren' : 'Eerder';
+}
+
 export interface Change { node: TreeNode; kind: 'nieuw' | 'gewijzigd'; at: number }
 
 /**
