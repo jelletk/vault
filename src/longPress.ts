@@ -37,9 +37,10 @@ export function useNoteActions(open: (id: string) => void) {
     const move = (e: PointerEvent) => {
       if (held && Math.hypot(e.clientX - held.x, e.clientY - held.y) > SLOP_PX) cancel();
     };
-    // the click that ends a long press must not also open the note
+    // The click that ends a long press must not do anything: not open the note, and not press whatever
+    // the sheet has just put under the finger. A keyboard click (detail 0) is never that click.
     const click = (e: MouseEvent) => {
-      if (!fired || !rowOf(e)) return;
+      if (!fired || e.detail === 0) return;
       fired = false;
       e.preventDefault();
       e.stopPropagation();
@@ -48,7 +49,8 @@ export function useNoteActions(open: (id: string) => void) {
       const el = rowOf(e);
       if (!el) return;
       e.preventDefault();
-      if (!fired) fire(el);
+      if (held) fire(el); // Android reports a long press this way too
+      else if (!fired) openRef.current(el.dataset.id!); // right-click: no click follows, so nothing to swallow
     };
     const events: [string, (e: never) => void][] = [
       ['pointerdown', down], ['pointermove', move], ['pointerup', cancel], ['pointercancel', cancel],
