@@ -35,6 +35,8 @@ export interface Github {
 
 export interface GithubOptions {
   signal?: AbortSignal; onEvent?: (m: string) => void; onActivity?: () => void;
+  /** Note texts fetched and to fetch, for the progress on screen. */
+  onProgress?: (done: number, total: number) => void;
   timeoutMs?: number; sleep?: (ms: number) => Promise<void>;
 }
 
@@ -128,6 +130,7 @@ export function createGithub(repo: string, token: string, fetchImpl: typeof fetc
       const out = new Map<string, string>();
       const cut: string[] = [];
       let done = 0;
+      o.onProgress?.(0, blobs.length);
       await mapLimit(batches(blobs, (b) => b.size), PARALLEL, async (part) => {
         const d = await graphql(part.map((b, i) => `a${i}:object(oid:"${b.sha}"){...on Blob{text isTruncated isBinary}}`).join(' '), 'notities');
         part.forEach((b, i) => {
@@ -136,6 +139,7 @@ export function createGithub(repo: string, token: string, fetchImpl: typeof fetc
           else if (typeof v?.text === 'string' && !v.isBinary) out.set(b.sha, v.text);
         });
         done += part.length;
+        o.onProgress?.(done, blobs.length);
         o.onEvent?.(`GitHub: ${done}/${blobs.length} notities`);
       });
       await mapLimit(cut, PARALLEL, async (sha) => { out.set(sha, await request(`${base}/git/blobs/${sha}`, 'lange notitie', undefined, true)); });

@@ -4,7 +4,7 @@ import { openDB } from 'idb';
 import { openVault } from './sync/db';
 import { runSync } from './sync/sync';
 import { seed } from './sync/fakeDrive';
-import { baselineOf, changeCounts, changeOf, lineDiff, loadSeenTimes, markSeen } from './seen';
+import { baselineOf, changeCounts, changeOf, lineDiff, loadSeenTimes, markSeen, restoreSeen } from './seen';
 import { changedNotes } from './home';
 import type { ContentRecord, PreviousRecord, SeenRecord, TreeNode } from './sync/types';
 
@@ -141,5 +141,19 @@ describe('database-upgrade 1 → 2', () => {
     expect(await db.get('meta', 'rootId')).toBe('root');
     expect(db.objectStoreNames.contains('seen')).toBe(true);
     db.close();
+  });
+});
+
+describe('herstel na "Alles gezien"', () => {
+  it('zet de oude basis terug, en haalt een nieuwe weer weg', async () => {
+    const db = await open();
+    await db.put('content', { id: 'a', text: 'nieuw', md5Checksum: '2', modifiedTime: '', fetchedAt: 5 });
+    await db.put('content', { id: 'b', text: 'b', md5Checksum: 'b', modifiedTime: '', fetchedAt: 5 });
+    await db.put('seen', { id: 'a', text: 'oud', md5Checksum: '1', at: 1 });
+    const before = await markSeen(db, ['a', 'b', 'weg'], 9);
+    expect((await db.get('seen', 'a')).text).toBe('nieuw');
+    await restoreSeen(db, before);
+    expect(await db.get('seen', 'a')).toEqual({ id: 'a', text: 'oud', md5Checksum: '1', at: 1 });
+    expect(await db.get('seen', 'b')).toBeUndefined();
   });
 });

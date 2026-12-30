@@ -57,12 +57,29 @@ export function changeOf(current: ContentRecord | undefined, seen: SeenRecord | 
   return lineDiff(base, current.text);
 }
 
+/** The baselines from before a markSeen, so "Herstel" can put them back. */
+export type SeenSnapshot = [id: string, before: SeenRecord | undefined][];
+
 /** "Gezien": the current text becomes the baseline. */
-export async function markSeen(db: IDBPDatabase, ids: string[], now = Date.now()): Promise<void> {
+export async function markSeen(db: IDBPDatabase, ids: string[], now = Date.now()): Promise<SeenSnapshot> {
   const tx = db.transaction(['content', 'seen'], 'readwrite');
+  const before: SeenSnapshot = [];
   for (const id of ids) {
     const c = (await tx.objectStore('content').get(id)) as ContentRecord | undefined;
-    if (c) tx.objectStore('seen').put({ id, text: c.text, md5Checksum: c.md5Checksum, at: now } satisfies SeenRecord);
+    if (!c) continue;
+    before.push([id, (await tx.objectStore('seen').get(id)) as SeenRecord | undefined]);
+    tx.objectStore('seen').put({ id, text: c.text, md5Checksum: c.md5Checksum, at: now } satisfies SeenRecord);
+  }
+  await tx.done;
+  return before;
+}
+
+/** Undo of markSeen. */
+export async function restoreSeen(db: IDBPDatabase, snapshot: SeenSnapshot): Promise<void> {
+  const tx = db.transaction('seen', 'readwrite');
+  for (const [id, before] of snapshot) {
+    if (before) tx.store.put(before);
+    else tx.store.delete(id);
   }
   await tx.done;
 }

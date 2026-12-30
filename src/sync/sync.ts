@@ -41,6 +41,8 @@ export interface SyncOptions {
   maxChangePages?: number;
   /** Called on every unit of progress that is too small to log (each download); feeds the watchdog. */
   onActivity?: () => void;
+  /** Notes to download and already downloaded, for the progress on screen. */
+  onProgress?: (done: number, total: number) => void;
 }
 
 export function nodeToDrive(n: TreeNode): DriveFile {
@@ -138,6 +140,7 @@ export async function runSync(drive: Drive, db: IDBPDatabase, progress: Progress
   // AuthError or a stop halfway never leaves a mix of old and new notes behind (R2-2).
   const fetched = new Map<string, string>();
   let done = 0, failed = 0;
+  opts.onProgress?.(0, pending.length);
   await g(mapLimit(pending, MAX_PARALLEL, async (n) => {
     throwIfAborted(signal);
     try {
@@ -149,6 +152,7 @@ export async function runSync(drive: Drive, db: IDBPDatabase, progress: Progress
     }
     done++;
     opts.onActivity?.();
+    opts.onProgress?.(done, pending.length);
     if (done % 50 === 0 || done === pending.length) progress(`gedownload ${done}/${pending.length}`);
   }));
 

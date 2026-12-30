@@ -5,6 +5,7 @@
   /* light pairs measured for H2b (R2-10): white on --accent 4.64:1, --mute on --bg 5.21:1 and on --tint 5.04:1 */
   --bg: #e8f3f0; --bg2: #f4f9f7; --card: #ffffff; --ink: #1d3a3c; --mute: #52686b; --line: #d6e5e1;
   --accent: #168556; --accent-text: #137a4d; --accent-ink: #ffffff; --tint: #dff1e9; --shadow: 0 6px 22px rgba(29, 58, 60, .08); --warn: #c2410c;
+  --glass: rgba(255, 255, 255, .66); --edge: rgba(255, 255, 255, .85); --danger: #c2410c; --danger-ink: #ffffff;
   --sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   color-scheme: light;
   /* Text scales with the system (R2-14): every font size is N * --u, which is N px at the default text size.
@@ -20,6 +21,7 @@
   :root {
     --bg: #0f1c1d; --bg2: #132426; --card: #1a2d2f; --ink: #e6f1ee; --mute: #9bb2b4; --line: #284042;
     --accent: #3ccb8b; --accent-text: #3ccb8b; --accent-ink: #08261a; --tint: #1e3a33; --shadow: 0 6px 22px rgba(0, 0, 0, .35); --warn: #ea580c;
+    --glass: rgba(32, 56, 58, .62); --edge: rgba(255, 255, 255, .1); --danger: #fb923c; --danger-ink: #2a1204;
     color-scheme: dark;
   }
 }
@@ -233,3 +235,55 @@ body.wide { padding: 0; overflow: hidden; height: 100vh; height: 100dvh; }
 .ghpanel input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ghpanel .btn.secondary { background: var(--tint); box-shadow: none; }
 .gherr { color: var(--ink); font-weight: 600; margin: 8px 0; font-size: calc(14 * var(--u)); } .gherr:empty { margin: 0; }
+
+/* ---------- apple-design (2026-12-30): response, floating messages, sheet ---------- */
+/* Pressed state on touch-down, off with a short ease. :where() keeps it easy to override. */
+html { -webkit-tap-highlight-color: transparent; }
+:where(button, a.row, .crow, .syncbox a, .side a, summary, .more) { transition: scale .25s ease-out, filter .25s ease-out, background-color .25s ease-out, opacity .25s ease-out; }
+:where(button:not(:disabled), a.row, .syncbox a, summary):active { scale: .965; filter: brightness(.93); transition-duration: 0s; }
+.crow:active, .side .nav a:active, .side .tree a:active { background: var(--tint); scale: 1; filter: none; transition-duration: 0s; }
+.more:active { opacity: .6; transition-duration: 0s; }
+@media (prefers-color-scheme: dark) { :where(button:not(:disabled), a.row, .syncbox a, summary):active { filter: brightness(1.25); } }
+@media (prefers-reduced-motion: reduce) { :where(button:not(:disabled), a.row, .syncbox a, summary):active { scale: 1; opacity: .7; } }
+
+/* Glass: content scrolls under it. Solid when the system asks for less transparency or more contrast. */
+.glass { background: var(--glass); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); box-shadow: var(--shadow), inset 0 1px 0 var(--edge); }
+@media (prefers-reduced-transparency: reduce) { .glass { background: var(--card); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+@media (prefers-contrast: more) { .glass { background: var(--card); -webkit-backdrop-filter: none; backdrop-filter: none; border: 1px solid var(--ink); } }
+
+/* sync progress and result, top centre */
+.pill { position: fixed; z-index: 30; left: 50%; top: var(--bar-top); display: flex; gap: 10px; align-items: center; min-height: 44px; max-width: calc(100% - 24px); padding: 0 18px 0 14px; border-radius: 99px; font-weight: 700; font-size: calc(14 * var(--u)); font-variant-numeric: tabular-nums; white-space: nowrap;
+  opacity: 0; visibility: hidden; transform: translate(-50%, -16px) scale(.94); filter: blur(4px); transition: opacity .25s, transform .35s cubic-bezier(.32, .72, 0, 1), filter .25s, visibility 0s .35s; }
+.pill.on { opacity: 1; visibility: visible; transform: translate(-50%, 0); filter: none; transition-delay: 0s; }
+.ring .track { stroke: var(--line); }
+.ring .arc { stroke: var(--accent); transform: rotate(-90deg); transform-origin: center; transition: stroke-dasharray .2s; }
+.ring.spin .arc { animation: spin .9s linear infinite; }
+@keyframes spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+.check { display: grid; place-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: calc(12 * var(--u)); }
+
+/* confirmations, bottom */
+.toast { position: fixed; z-index: 25; left: 16px; right: 16px; max-width: 430px; margin: 0 auto; bottom: calc(var(--tabs-real, 0px) + max(10px, env(safe-area-inset-bottom, 0px))); display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 52px; padding: 4px 8px 4px 18px; border-radius: 18px; font-weight: 700; font-size: calc(14 * var(--u)); animation: rise .3s cubic-bezier(.32, .72, 0, 1); }
+.toast button { flex: none; min-height: 44px; padding: 0 12px; font-weight: 800; color: var(--accent-text); }
+@keyframes rise { from { opacity: 0; translate: 0 24px; } }
+
+/* a sync notice floats in the same place as the progress, instead of pushing the screen down */
+.app > .notice { position: fixed; z-index: 15; left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); top: calc(var(--bar-top) + var(--bar-real, var(--bar-h)) + 6px); max-width: 436px; margin: 0 auto; animation: rise .3s cubic-bezier(.32, .72, 0, 1); }
+
+/* bottom sheet (Sheet.tsx) */
+.sheetlayer { position: fixed; z-index: 40; inset: 0; }
+.sheetscrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .32); }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; max-width: 520px; max-height: 80vh; max-height: 80dvh; margin: 0 auto; padding: 0 16px max(20px, env(safe-area-inset-bottom, 0px)); border-radius: 28px 28px 0 0; background: var(--bg2); box-shadow: 0 -10px 40px rgba(0, 0, 0, .22), inset 0 1px 0 var(--edge); }
+.sheet::after { content: ""; position: absolute; top: 100%; left: 0; right: 0; height: 200px; background: var(--bg2); } /* no gap when pulled up past its place */
+.sheet .grab { flex: none; padding: 8px 0 12px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.sheet .grab i { display: block; width: 38px; height: 5px; margin: 0 auto 12px; border-radius: 3px; background: var(--mute); opacity: .35; }
+.sheet .grab h2 { margin: 0; font-size: calc(20 * var(--u)); font-weight: 800; overflow-wrap: anywhere; }
+.sheet .grab p { margin: 4px 0 0; color: var(--mute); font-size: calc(14 * var(--u)); }
+.sheetbody { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-top: 2px; }
+.sheetbody > .btn { display: block; width: 100%; min-height: 48px; margin: 0 0 10px; }
+.btn.danger { background: var(--danger); color: var(--danger-ink); }
+@media (prefers-reduced-motion: reduce) {
+  .pill, .pill.on { transform: translate(-50%, 0); filter: none; transition: opacity .2s; }
+  .ring.spin .arc { animation: none; }
+  .toast, .app > .notice { animation: fade .2s ease; }
+}
+@keyframes fade { from { opacity: 0; } }

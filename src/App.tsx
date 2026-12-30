@@ -25,7 +25,8 @@ import { maxFor, type Layout } from './columns';
 import { Divider } from './Divider';
 import { useColumns } from './useColumns';
 import { ChangesView, FavoritesView, HomeView, RecentView, SearchView, TabBar, dropSearch, type HomeData } from './views';
-import { changeCounts, loadSeenTimes, markSeen } from './seen';
+import { changeCounts, loadSeenTimes, markSeen, restoreSeen, type SeenSnapshot } from './seen';
+import { SyncPill, Toast, type Pill, type Progress, type ToastData } from './Float';
 import { changedNotes, loadFetchTimes, loadReplaceTimes, loadVisit, nextVisit, parseActiveProjects, resolveProjects, saveVisit } from './home';
 
 /** Resolves with the value, or with `fallback` after `ms`: for local steps that must never keep the app busy. */
@@ -67,6 +68,37 @@ export function App() {
   const session = useRef(0);
   const [notice, setNotice] = useState<SyncNotice | null>(null);
   const [syncSay, setSyncSay] = useState(''); // polite live text for sync start/end (R2-13)
+  // On screen: progress while notes come in, then the result. Drive and GitHub run side by side and are added up.
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  const parts = useRef<Record<'drive' | 'github', Progress>>({ drive: { done: 0, total: 0 }, github: { done: 0, total: 0 } });
+  const outcome = useRef({ fetched: 0, failed: false, asked: false });
+  const report = useCallback((source: 'drive' | 'github', done: number, total: number) => {
+    parts.current[source] = { done, total };
+    const { drive, github } = parts.current;
+    setProgress({ done: drive.done + github.done, total: drive.total + github.total });
+  }, []);
+  useEffect(() => {
+    if (busy) { setResult(null); return; }
+    const { fetched: n, failed, asked } = outcome.current;
+    outcome.current = { fetched: 0, failed: false, asked: false };
+    parts.current = { drive: { done: 0, total: 0 }, github: { done: 0, total: 0 } };
+    setProgress(null);
+    // a quiet GitHub check that found nothing stays quiet
+    if (failed || !(asked || n)) return;
+    const text = n ? `${n} ${n === 1 ? 'notitie' : 'notities'} bijgewerkt` : 'Alles is bij';
+    setResult(text);
+    setSyncSay(`Bijwerken klaar: ${text}.`);
+  }, [busy]);
+  useEffect(() => {
+    if (!result) return;
+    const t = setTimeout(() => setResult(null), 2200);
+    return () => clearTimeout(t);
+  }, [result]);
+  const [toast, setToast] = useState<ToastData | null>(null);
+  const toastId = useRef(0);
+  const say = useCallback((text: string, undo?: () => void) => setToast({ id: ++toastId.current, text, undo }), []);
+  const dismissToast = useCallback(() => setToast(null), []);
   const [lastAttempt, setLastAttempt] = useState<Attempt | null>(null);
   const [lines, setLines] = useState<string[]>([]);
   const [route, setRoute] = useState<Route>(() => parseRoute(location.pathname, location.hash, location.search));
@@ -132,7 +164,7 @@ export function App() {
     const parsed = memoryText === null ? null : parseActiveProjects(memoryText);
     // a note marked "Gezien" after its latest download leaves the list until it changes again (4B)
     const changes = changedNotes(fetched, replaced, byId, since).filter((c) => !((seenAt.get(c.node.id) ?? -1) >= c.at));
-    return { changes, since, projects: parsed ? resolveProjects(parsed, nodes) : null, counts, allSeen: () => { void seeAll(changes.map((c) => c.node.id)); } };
+    return { changes, since, projects: parsed ? resolveProjects(parsed, nodes) : null, counts, allSeen: () => { void seeAllUndoable(changes.map((c) => c.node.id)); } };
   }, [fetched, replaced, byId, since, memoryText, nodes, seenAt, counts]);
   const changeIds = home.changes.map((c) => c.node.id).join(',');
   useEffect(() => {
@@ -247,11 +279,24 @@ export function App() {
   }, [markVisit]);
 
   // "Gezien" (4B): the current text becomes the baseline; the note leaves Wat is er veranderd.
-  const seeAll = useCallback(async (ids: string[]) => {
+  const seeAll = useCallback(async (ids: string[]): Promise<SeenSnapshot> => {
     const db = dbRef.current;
-    if (!db || !ids.length) return;
-    try { await markSeen(db, ids); setSeenAt(await loadSeenTimes(db)); } catch { /* stays in the list; try again */ }
+    if (!db || !ids.length) return [];
+    try {
+      const before = await markSeen(db, ids);
+      setSeenAt(await loadSeenTimes(db));
+      return before;
+    } catch { return []; /* stays in the list; try again */ }
   }, []);
+  /** Like seeAll, with a few seconds to take it back. */
+  const seeAllUndoable = useCallback(async (ids: string[]) => {
+    const before = await seeAll(ids);
+    if (!before.length) return;
+    say(before.length === 1 ? 'Als gezien gemarkeerd' : `${before.length} als gezien gemarkeerd`, () => {
+      const db = dbRef.current;
+      if (db) restoreSeen(db, before).then(() => loadSeenTimes(db)).then(setSeenAt).catch(() => {});
+    });
+  }, [seeAll, say]);
 
   const toggleFav = useCallback((id: string) => {
     const next = toggleFavorite(favList, id);
@@ -284,6 +329,7 @@ export function App() {
     setBusy(true);
     setNotice(null);
     setSyncSay('Bijwerken gestart.');
+    outcome.current.asked = true;
     const at = Date.now();
     const mine = session.current;
     const stop = new AbortController();
@@ -314,16 +360,17 @@ export function App() {
       const stats: SyncStats = await withWatchdog((signal, ping) => {
         const step = (m: string) => { ping(m); log(m); };
         const drive = createDrive(accessToken, fetch, { signal, onEvent: step, onActivity: () => ping() });
-        return runSync(drive, db, step, Date.now, { signal, onActivity: () => ping() });
+        return runSync(drive, db, step, Date.now, { signal, onActivity: () => ping(), onProgress: (d, t) => report('drive', d, t) });
       }, WATCHDOG_MS, stop.signal);
       log(`sync klaar (${stats.mode === 'full' ? 'volledig' : 'incrementeel'}${stats.fullReason ? ', omdat ' + stats.fullReason : ''}) in ${(stats.durationMs / 1000).toFixed(1)} s: ${stats.md} md, ${stats.folders} mappen, ${stats.otherFiles} andere; `
         + `${stats.downloaded} gedownload, ${stats.skippedUnchanged} ongewijzigd, +${stats.added} ~${stats.modified} -${stats.removed}, ${stats.apiCalls} API-calls`
         + (stats.failedDownloads ? `, ${stats.failedDownloads} MISLUKT` : ''));
-      if (stats.failedDownloads) setNotice(describeIncomplete(stats.failedDownloads));
-      else setSyncSay(`Bijwerken klaar: ${stats.downloaded ? stats.downloaded + ' notities opgehaald' : 'niets nieuws'}.`);
+      outcome.current.fetched += stats.downloaded;
+      if (stats.failedDownloads) { outcome.current.failed = true; setNotice(describeIncomplete(stats.failedDownloads)); }
       await saveAttempt({ at, ok: true, text: stats.failedDownloads ? describeIncomplete(stats.failedDownloads).text : '' });
       await within(reload(), LOCAL_MS, undefined);
     } catch (e: any) {
+      outcome.current.failed = true;
       if (e?.name === 'SyncStoppedError' || session.current !== mine) { log('sync gestopt'); setSyncSay('Bijwerken gestopt.'); return; }
       setSyncSay(''); // the notice card itself is the live message
       const n = describeSyncError(e);
@@ -337,7 +384,7 @@ export function App() {
       if (session.current === mine) { busyRef.current = false; setBusy(false); }
       tick((x) => x + 1);
     }
-  }, [log, reload, saveAttempt]);
+  }, [log, reload, saveAttempt, report]);
   /**
    * GitHub needs no login window, so this also runs quietly at start and on return to the app.
    * Returns the error text, or null. Quiet runs do not complain about a missing connection.
@@ -357,14 +404,16 @@ export function App() {
         if (!db) throw new Error('de opslag op dit toestel reageert niet; sluit de app helemaal en open hem opnieuw');
         const s = await withWatchdog((signal, ping) => {
           const step = (m: string) => { ping(m); log(m); };
-          return runGithubSync(createGithub(link.repo, link.token, undefined, { signal, onEvent: step, onActivity: () => ping() }), db, step, Date.now, signal);
+          return runGithubSync(createGithub(link.repo, link.token, undefined, { signal, onEvent: step, onActivity: () => ping(), onProgress: (d, t) => report('github', d, t) }), db, step, Date.now, signal);
         }, WATCHDOG_MS, stop.signal);
         log(s.unchanged ? `GitHub: niets nieuws (${s.md} notities)` : `GitHub klaar in ${(s.durationMs / 1000).toFixed(1)} s: ${s.md} notities, ${s.downloaded} opgehaald, -${s.removed}, ${s.calls} verzoeken` + (s.failed ? `, ${s.failed} MISLUKT` : ''));
         if (session.current !== mine || stop.signal.aborted) return null;
-        if (s.failed) setNotice(describeIncomplete(s.failed));
+        outcome.current.fetched += s.downloaded - s.failed;
+        if (s.failed) { outcome.current.failed = true; setNotice(describeIncomplete(s.failed)); }
         await within(reload(), LOCAL_MS, undefined);
         return null;
       } catch (e: any) {
+        outcome.current.failed = true;
         if (e?.name === 'SyncStoppedError' || session.current !== mine) return null;
         const n = e instanceof TypeError ? { kind: 'error' as const, text: 'Geen verbinding met GitHub. Je notities blijven leesbaar.' } : describeSyncError(e);
         log('FOUT: ' + n.text);
@@ -377,7 +426,7 @@ export function App() {
     })();
     ghRunning.current = run;
     return run;
-  }, [log, reload]);
+  }, [log, reload, report]);
 
   // The key is only kept once GitHub accepted it.
   const connectGithub = useCallback(async (l: GithubLink) => {
@@ -406,6 +455,7 @@ export function App() {
   // Both sources at once. Drive goes first in the tap when it needs its login window.
   const update = useCallback(() => {
     const link = getGithub();
+    outcome.current.asked = true;
     if (!link || usesDrive.current) void runUpdate(''); else setNotice(null);
     void runGithub(link);
   }, [runUpdate, runGithub]);
@@ -425,6 +475,7 @@ export function App() {
     setNodes([]); setLastSyncAt(null); setLastAttempt(null); setNotice(null); setFavIds(undefined);
     setFetched(new Map()); setReplaced(new Map()); setMemoryText(null); setSince(undefined); setSeenAt(new Map()); setCounts(new Map());
     dropSearch(); lastQuery.current = '';
+    outcome.current = { fetched: 0, failed: true, asked: false }; setResult(null); setToast(null);
     busyRef.current = false; setBusy(false);
     const wiped = await wipeAll(db);
     log(wiped ? 'uitgelogd; lokale notities en caches gewist' : 'uitgelogd; het wissen van de opslag wordt bij de volgende start afgemaakt');
@@ -495,6 +546,8 @@ export function App() {
   }, []);
 
   /* --- rendering --- */
+  const pill: Pill = busy && (outcome.current.asked || !!progress?.total) ? { kind: 'busy', progress } : result ? { kind: 'done', text: result } : null;
+  const floats = <><SyncPill pill={pill} /><Toast toast={toast} dismiss={dismissToast} /></>;
   const hasData = nodes.length > 0;
   const expired = usesDrive.current && !hasValidToken();
   const github = { link: ghLink, head: ghHead, count: nodes.reduce((c, n) => c + (n.isMd && isGithubId(n.id) ? 1 : 0), 0), busy: ghBusy, connect: connectGithub, disconnect: disconnectGithub };
@@ -527,7 +580,7 @@ export function App() {
     const n = nodeOf(route.id);
     screen = n && n.isMd
       ? <NoteView key={n.id} node={n} version={version} heading={route.heading} db={dbRef} index={index} byId={byId} go={go} goBack={goBack} onRendered={applyFocus} github={!!ghLink}
-          starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} since={since} onSeen={() => seeAll([n.id])} />
+          starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} since={since} onSeen={async () => { await seeAll([n.id]); }} />
       : <Missing go={go} what="Deze notitie" />;
   } else {
     const folder = route.id ? nodeOf(route.id) : rootNode;
@@ -620,12 +673,13 @@ export function App() {
         <main id="main" className="readpane" ref={readPaneRef}>
           <div className="panebar">
             <span className="sp" />
-            {!sidebarFixed && <button className="chip accent" onClick={update} disabled={busy} aria-label="Notities bijwerken">{busy ? 'Bezig…' : expired ? 'Bijwerken ⟳' : 'Bijwerken'}</button>}
+            {!sidebarFixed && <button className="chip accent" onClick={update} disabled={busy} aria-label="Notities bijwerken">{busy ? 'Bezig…' : expired ? 'Inloggen' : 'Bijwerken'}</button>}
             <button className="chip" onClick={() => go({ kind: 'sync' })} aria-label="Sync-status en log">Status</button>
           </div>
           {notice && <Notice notice={notice} busy={busy} retry={update} dismiss={() => setNotice(null)} />}
           {isListRoute(route) ? <EmptyNote /> : screen}
         </main>
+        {floats}
         <div className="sr" aria-live="polite" aria-atomic="true">{routeSay}</div>
         <div className="sr" role="status" aria-atomic="true">{syncSay}</div>
       </div>
@@ -641,15 +695,14 @@ export function App() {
           ? <BackButton onClick={() => goBack(backTo)} />
           : <button className="chip" onClick={() => go({ kind: 'home' })} aria-label="Naar Thuis">Vault</button>}
         <span className="sp" />
-        {hasData && <button className="chip accent" onClick={update} disabled={busy} aria-label="Notities bijwerken">{busy ? 'Bezig…' : expired ? 'Bijwerken ⟳' : 'Bijwerken'}</button>}
+        {hasData && <button className="chip accent" onClick={update} disabled={busy} aria-label="Notities bijwerken">{busy ? 'Bezig…' : expired ? 'Inloggen' : 'Bijwerken'}</button>}
         <button className="chip" onClick={() => go({ kind: 'sync' })} aria-label="Sync-status en log">Status</button>
         </div>
       </header>
-      <main id="main">
-        {notice && ready && <Notice notice={notice} busy={busy} retry={update} dismiss={() => setNotice(null)} />}
-        {screen}
-      </main>
+      {notice && ready && <Notice notice={notice} busy={busy} retry={update} dismiss={() => setNotice(null)} />}
+      <main id="main">{screen}</main>
       {showTabs && <TabBar tab={tab} onTab={onTab} barRef={tabsRef} />}
+      {floats}
       <div className="sr" aria-live="polite" aria-atomic="true">{routeSay}</div>
       <div className="sr" role="status" aria-atomic="true">{syncSay}</div>
     </div>

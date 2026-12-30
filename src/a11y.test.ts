@@ -29,6 +29,7 @@ const pairs: [string, string, number][] = [
   ['accent', 'bg', UI], ['accent', 'bg2', UI], ['accent', 'card', UI], // focus ring, checked task box
   ['mute', 'bg', UI], ['mute', 'card', UI], // open task box border
   ['warn', 'card', UI], // notice card border
+  ['danger-ink', 'danger', TEXT], // "Uitloggen en wissen"
 ];
 
 describe('colour contrast (R2-10)', () => {
