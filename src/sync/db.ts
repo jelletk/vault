@@ -1,5 +1,7 @@
 // IndexedDB stores. Drive content lives here and only here (never in the Cache API).
 import { openDB, deleteDB, type IDBPDatabase } from 'idb';
+import { GH_TREE } from './githubSync';
+import { mergeTrees, type Merged } from './source';
 import type { ContentRecord, PreviousRecord, SeenRecord, SyncStats, TreeNode } from './types';
 
 export const DB_NAME = 'vault';
@@ -34,6 +36,11 @@ export async function getMeta<K extends keyof MetaValues>(db: IDBPDatabase, k: K
   return db.get('meta', k);
 }
 export const loadTree = (db: IDBPDatabase) => db.getAll('tree') as Promise<TreeNode[]>;
+/** Drive and GitHub together, the way the app shows them. */
+export async function loadMerged(db: IDBPDatabase): Promise<Merged> {
+  const [drive, github] = await Promise.all([loadTree(db), db.get('meta', GH_TREE) as Promise<TreeNode[] | undefined>]);
+  return mergeTrees(drive, github ?? []);
+}
 export const loadContent = (db: IDBPDatabase, id: string) => db.get('content', id) as Promise<ContentRecord | undefined>;
 export const loadPrevious = (db: IDBPDatabase, id: string) => db.get('previous', id) as Promise<PreviousRecord | undefined>;
 export const loadSeen = (db: IDBPDatabase, id: string) => db.get('seen', id) as Promise<SeenRecord | undefined>;

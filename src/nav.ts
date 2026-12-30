@@ -77,7 +77,7 @@ export function splitPrefix(name: string): { prefix: string | null; label: strin
   return m ? { prefix: m[1], label: m[2] } : { prefix: null, label: name };
 }
 
-export const driveUrl = (id: string) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
+export { externalUrl } from './sync/source';
 
 /** Which tab of the bottom bar a screen belongs to. A note keeps the tab it was opened from. */
 export type Tab = 'home' | 'folders' | 'search';

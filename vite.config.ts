@@ -13,7 +13,7 @@ function buildId(): string {
 // `npm run preview` / `npm run dev` send the same security headers as Vercel, so the CSP is tested locally too.
 const vercel = JSON.parse(readFileSync(new URL('./vercel.json', import.meta.url), 'utf8'));
 const headers: Record<string, string> = {};
-for (const h of vercel.headers) if (h.source === '/(.*)') for (const x of h.headers) headers[x.key] = x.value;
+for (const h of vercel.headers) if (h.source === '/((?!proef-inbox).*)') for (const x of h.headers) headers[x.key] = x.value;
 
 export default defineConfig({
   base: '/',

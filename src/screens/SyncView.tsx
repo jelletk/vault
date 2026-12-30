@@ -3,17 +3,20 @@ import { getToken, hasValidToken } from '../auth';
 import { summarize } from '../sync/paths';
 import type { TreeNode } from '../sync/types';
 import type { Attempt } from './parts';
+import { GithubPanel, type GithubProps } from './GithubPanel';
+import { isGithubId } from '../sync/source';
 
 /* ---------------- sync / status ---------------- */
 
 interface SyncProps {
   nodes: TreeNode[]; lastSyncAt: number | null; lastAttempt: Attempt | null; busy: boolean; lines: string[];
-  update: () => void; login: () => void; logout: () => void;
+  update: () => void; login: () => void; logout: () => void; github: GithubProps;
 }
 
-export function SyncView({ nodes, lastSyncAt, lastAttempt, busy, lines, update, login, logout }: SyncProps) {
+export function SyncView({ nodes, lastSyncAt, lastAttempt, busy, lines, update, login, logout, github }: SyncProps) {
   const standalone = (navigator as any).standalone === true || matchMedia('(display-mode: standalone)').matches;
   const tok = getToken();
+  const drive = nodes.some((n) => !isGithubId(n.id));
   const left = tok ? Math.round((tok.expires_at - Date.now()) / 60000) : 0;
   const root = nodes.find((n) => n.parent === null && n.isFolder);
   const sum = root ? summarize(new Map(nodes.map((n) => [n.id, n])), root.id) : null;
@@ -23,14 +26,16 @@ export function SyncView({ nodes, lastSyncAt, lastAttempt, busy, lines, update, 
       <p className="sub">Modus: {standalone ? 'beginscherm (standalone)' : 'browser'} · {navigator.onLine ? 'online' : 'offline'}</p>
       {sum && <p className="big">{sum.md}<small> notities lokaal</small></p>}
       <p className="sub">
-        {hasValidToken() ? `Ingelogd, token nog ±${left} min geldig.` : tok ? 'Token verlopen. Lezen kan nog; tik op Bijwerken om te vernieuwen.' : nodes.length ? 'Geen geldig token. Lezen kan nog; tik op Bijwerken.' : 'Niet ingelogd.'}
+        Google Drive: {hasValidToken() ? `Ingelogd, token nog ±${left} min geldig.` : tok ? 'Token verlopen. Lezen kan nog; tik op Bijwerken om te vernieuwen.' : drive ? 'Geen geldig token. Lezen kan nog; tik op Bijwerken.' : 'Niet ingelogd.'}
         {lastSyncAt ? ` Laatst bijgewerkt ${new Date(lastSyncAt).toLocaleString('nl-NL')}.` : ''}
       </p>
       {lastAttempt && !lastAttempt.ok && (
         <p className="sub">Laatste poging {new Date(lastAttempt.at).toLocaleString('nl-NL')} mislukt: {lastAttempt.text}</p>
       )}
-      {nodes.length ? <button className="btn" onClick={update} disabled={busy}>{busy ? 'Bezig…' : 'Bijwerken'}</button> : <button className="btn" onClick={login} disabled={busy}>Inloggen met Google</button>}
-      {nodes.length > 0 && <button className="btn secondary" onClick={logout}>Uitloggen</button>}
+      {nodes.length ? <button className="btn" onClick={update} disabled={busy}>{busy ? 'Bezig…' : 'Bijwerken'}</button> : null}
+      {!drive && <button className={nodes.length ? 'btn secondary' : 'btn'} onClick={login} disabled={busy}>Inloggen met Google</button>}
+      {(nodes.length > 0 || github.link) && <button className="btn secondary" onClick={logout}>Uitloggen</button>}
+      <GithubPanel {...github} />
       <p className="sub">Versie {__BUILD__}</p>
       <pre className="log">{lines.join('\n') || '(nog geen log)'}</pre>
     </section>

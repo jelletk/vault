@@ -2,6 +2,7 @@
 // Reads IndexedDB itself and closes the connection right after, so logout can always delete the database.
 import { openDB } from 'idb';
 import { createIndex, makeDocs, search, snippet, type Part, type SearchIndex } from './search';
+import { loadMerged } from './sync/db';
 import type { ContentRecord, TreeNode } from './sync/types';
 import { buildBacklinks, type Backlink } from './backlinks';
 import { buildLinkIndex } from './sync/links';
@@ -28,7 +29,7 @@ async function load(version: number): Promise<Data> {
   const db = await openDB('vault');
   let nodes: TreeNode[], content: ContentRecord[];
   try {
-    nodes = await db.getAll('tree');
+    nodes = (await loadMerged(db)).nodes;
     content = await db.getAll('content');
   } finally { db.close(); }
   return { version, nodes, texts: new Map(content.map((c) => [c.id, c.text])) };

@@ -6,6 +6,7 @@ import type { IDBPDatabase } from 'idb';
 import { ChangesBacklogError, ChangesTokenError, MAX_PARALLEL, guard, mapLimit, throwIfAborted, type Drive } from './drive';
 import { applyChanges } from './changes';
 import { buildTree, filterToRoot, summarize } from './paths';
+import { isGithubId } from './source';
 import type { ContentRecord, DriveFile, PreviousRecord, Progress, SyncStats, TreeNode, SeenRecord } from './types';
 
 /** Beyond this many pages of changes (1000 each) a full sync is cheaper and safer. */
@@ -177,7 +178,8 @@ export async function runSync(drive: Drive, db: IDBPDatabase, progress: Progress
   }
   for (const id of removedIds) tx.objectStore('tree').delete(id);
   // Text only belongs to items that are still a markdown note; a rename .md -> .txt drops it (R2-3).
-  const isNote = (id: string) => nodes.get(id)?.isMd === true;
+  // GitHub notes share these stores; their own sync looks after them.
+  const isNote = (id: string) => isGithubId(id) || nodes.get(id)?.isMd === true;
   let dropped = 0;
   for (const id of contentById.keys()) if (!isNote(id)) { tx.objectStore('content').delete(id); dropped++; }
   for (const id of previousIds) if (!isNote(id)) tx.objectStore('previous').delete(id);

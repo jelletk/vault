@@ -13,6 +13,12 @@ export function describeSyncError(e: any): SyncNotice {
   switch (e?.name) {
     case 'AuthError':
       return { kind: 'auth', text: 'Google-toegang is verlopen of geweigerd. Je notities blijven leesbaar.' };
+    case 'GithubAuthError':
+      return { kind: 'error', text: 'De GitHub-sleutel is verlopen of ingetrokken. Zet op Status een nieuwe sleutel. Je notities blijven leesbaar.' };
+    case 'GithubAccessError':
+      return { kind: 'error', text: `De GitHub-sleutel heeft ${msg}. Controleer de repo en het leesrecht (Contents).` + SAFE };
+    case 'GithubError':
+      return { kind: 'error', text: `Bijwerken vanuit GitHub lukte niet: ${msg}.` + SAFE };
     case 'NeedTapError':
       return { kind: 'tap', text: msg };
     case 'GisLoadError':

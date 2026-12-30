@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import type { IDBPDatabase } from 'idb';
 import { loadContent } from '../sync/db';
 import type { TreeNode } from '../sync/types';
-import { driveUrl, listFolder, noteTitle, splitPrefix, urlFor, type Route } from '../nav';
+import { isGithubId } from '../sync/source';
+import { externalUrl, listFolder, noteTitle, splitPrefix, urlFor, type Route } from '../nav';
 import { previewOf } from '../markdown';
 import { FolderIcon, Tile, fmtDate } from '../ui';
 import { Crumbs } from './parts';
@@ -48,11 +49,11 @@ export function FolderView({ folder, isRoot, kids, byId, mdCount, version, db, g
       )}
       {others.length > 0 && (
         <details className="others">
-          <summary>Andere bestanden ({others.length}) — openen in Drive</summary>
+          <summary>Andere bestanden ({others.length}) — openen in {others.every((o) => isGithubId(o.id)) ? 'GitHub' : others.some((o) => isGithubId(o.id)) ? 'Drive of GitHub' : 'Drive'}</summary>
           <div className="list">
             {others.map((o) => (
-              <a key={o.id} className="crow" href={driveUrl(o.id)} target="_blank" rel="noopener noreferrer">
-                <span className="ct">{o.name}</span><span className="cm">Drive ↗</span>
+              <a key={o.id} className="crow" href={externalUrl(o.id)} target="_blank" rel="noopener noreferrer">
+                <span className="ct">{o.name}</span><span className="cm">{isGithubId(o.id) ? 'GitHub' : 'Drive'} ↗</span>
               </a>
             ))}
           </div>

@@ -89,7 +89,7 @@ export function Sidebar(p: SidebarProps) {
         <a href={urlFor({ kind: 'sync' })} onClick={(e) => { e.preventDefault(); go({ kind: 'sync' }); }} aria-label="Sync-status en log">
           <b>{synced ? `Bijgewerkt ${synced}` : 'Nog niet bijgewerkt'}</b>{p.noteCount} notities lokaal
         </a>
-        <button className="chip accent" onClick={p.update} disabled={p.busy} aria-label="Bijwerken vanuit Google Drive">{p.busy ? 'Bezig…' : p.expired ? 'Bijwerken ⟳' : 'Bijwerken'}</button>
+        <button className="chip accent" onClick={p.update} disabled={p.busy} aria-label="Notities bijwerken">{p.busy ? 'Bezig…' : p.expired ? 'Bijwerken ⟳' : 'Bijwerken'}</button>
       </div>
     </nav>
   );

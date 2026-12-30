@@ -4,6 +4,7 @@ import type { IDBPDatabase } from 'idb';
 import { loadContent, loadPrevious, loadSeen } from '../sync/db';
 import { changeOf, type LineDiff } from '../seen';
 import { buildLinkIndex } from '../sync/links';
+import { isGithubId } from '../sync/source';
 import type { ContentRecord, TreeNode } from '../sync/types';
 import { noteTitle, parseRoute, type Route } from '../nav';
 import { renderMarkdown, splitFrontmatter } from '../markdown';
@@ -16,6 +17,8 @@ import { Backlinks } from '../views';
 interface NoteProps {
   node: TreeNode; version: number; heading: string | null; db: { current: IDBPDatabase | null }; index: ReturnType<typeof buildLinkIndex>;
   byId: Map<string, TreeNode>; go: (r: Route, replace?: boolean) => void; goBack: (fallback: Route) => void; onRendered: () => void;
+  /** true when a repo is linked: then a note says where it comes from */
+  github: boolean;
   starred: boolean; onStar: () => void;
   /** 4B: start of the current visit (fallback baseline), and "Gezien" for this note */
   since: number | undefined; onSeen: () => Promise<void>;
@@ -24,7 +27,7 @@ interface NoteProps {
 /** 'smooth' unless the system asks for reduced motion, like the CSS does (R2-15). */
 export const scrollBehavior = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
-export function NoteView({ node, version, heading, db, index, byId, go, onRendered, starred, onStar, since, onSeen }: NoteProps) {
+export function NoteView({ node, version, heading, db, index, byId, go, onRendered, github, starred, onStar, since, onSeen }: NoteProps) {
   // undefined = loading, null = not downloaded. Re-read on every new data version, so an open note shows
   // the synced text; the date shown is the date of that text, not of the newest tree entry (R2-1).
   const [rec, setRec] = useState<ContentRecord | null | undefined>(undefined);
@@ -82,7 +85,7 @@ export function NoteView({ node, version, heading, db, index, byId, go, onRender
         {/* own title only once we know the note has no H1 of its own, so focus never lands on a heading that disappears */}
         {(parsed ? !parsed.hasH1 : text === null) && <h1>{noteTitle(node)}</h1>}
         <div className="metarow">
-          <p className="meta">Gewijzigd {fmtDate(rec?.modifiedTime || node.modifiedTime)}</p>
+          <p className="meta">Gewijzigd {fmtDate(rec?.modifiedTime || node.modifiedTime)}{github ? ` · ${isGithubId(node.id) ? 'GitHub' : 'Drive'}` : ''}</p>
           <button className={'star' + (starred ? ' on' : '')} onClick={onStar} aria-pressed={starred} aria-label="Favoriet"><StarIcon on={starred} /></button>
         </div>
         {change && (
@@ -99,7 +102,7 @@ export function NoteView({ node, version, heading, db, index, byId, go, onRender
           </details>
         )}
         <div className="sr" role="status">{seenSay}</div>
-        {behind && <p className="sub">Er staat een nieuwere versie in Google Drive die nog niet is opgehaald. Tik op Bijwerken.</p>}
+        {behind && <p className="sub">Er staat een nieuwere versie in {isGithubId(node.id) ? 'GitHub' : 'Google Drive'} die nog niet is opgehaald. Tik op Bijwerken.</p>}
         {parsed?.front && (
           <details className="fm"><summary><span>Frontmatter</span></summary><pre>{parsed.front}</pre></details>
         )}

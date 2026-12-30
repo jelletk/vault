@@ -4,10 +4,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { IDBPDatabase } from 'idb';
 import { NeedTapError, accessToken, dropToken, googleReady, hasValidToken, loadGoogleScript, revokeToken, signInPopup } from './auth';
 import { createDrive } from './sync/drive';
-import { finishPendingWipe, loadContent, loadTree, openVault, requestPersistence, wipeAll } from './sync/db';
+import { finishPendingWipe, loadContent, loadMerged, openVault, requestPersistence, wipeAll } from './sync/db';
 import { SyncStoppedError, runSync, withWatchdog, WATCHDOG_MS } from './sync/sync';
 import { describeIncomplete, describeSyncError, type SyncNotice } from './sync/messages';
 import { buildLinkIndex } from './sync/links';
+import { dropGithub, getGithub, saveGithub, type GithubLink } from './github';
+import { createGithub } from './sync/github';
+import { GH_HEAD, forgetGithub, runGithubSync, type GithubHead } from './sync/githubSync';
+import { followFavorites, isGithubId } from './sync/source';
 import type { SyncStats, TreeNode } from './sync/types';
 import { parseRoute, screenTitle, tabOf, urlFor, type Route, type Tab } from './nav';
 import { defaultFavorites, favoriteNotes, loadFavorites, recentNotes, saveFavorites, toggleFavorite } from './lists';
@@ -49,7 +53,14 @@ export function App() {
   // Bumped after every reload from IndexedDB; open notes and previews re-read their text on a new version (R2-1).
   const [version, setVersion] = useState(0);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [driveBusy, setBusy] = useState(false);
+  const [ghBusy, setGhBusy] = useState(false);
+  const busy = driveBusy || ghBusy;
+  const [ghLink, setGhLink] = useState<GithubLink | null>(getGithub);
+  const [ghHead, setGhHead] = useState<GithubHead | null>(null);
+  // Drive id -> GitHub id for notes that moved, so old links and favorites keep working
+  const [alias, setAlias] = useState<Map<string, string>>(new Map());
+  const ghStop = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
   // Stops the running sync (logout). `session` changes on logout, so a run that started before cannot write afterwards.
   const stopRef = useRef<AbortController | null>(null);
@@ -101,6 +112,10 @@ export function App() {
 
   /* --- derived data --- */
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const nodeOf = (id: string) => byId.get(id) ?? byId.get(alias.get(id) ?? '');
+  // Google is only asked for when this device uses Drive
+  const usesDrive = useRef(false);
+  usesDrive.current = hasValidToken() || nodes.some((n) => !isGithubId(n.id));
   const nodesRef = useRef(0);
   nodesRef.current = nodes.length;
   const rootNode = useMemo(() => nodes.find((n) => n.parent === null && n.isFolder) ?? null, [nodes]);
@@ -212,12 +227,17 @@ export function App() {
   const reload = useCallback(async () => {
     const db = dbRef.current;
     if (!db) { setNodes([]); setLastSyncAt(null); return; }
-    const tree = await loadTree(db);
+    const merged = await loadMerged(db);
+    const tree = merged.nodes;
     setNodes(tree);
+    setAlias(merged.alias);
+    const head = ((await db.get('meta', GH_HEAD)) as GithubHead | undefined) ?? null;
+    setGhHead(head);
     setVersion((v) => v + 1);
-    setLastSyncAt(((await db.get('meta', 'lastSyncAt')) as number | undefined) ?? null);
+    setLastSyncAt(((await db.get('meta', 'lastSyncAt')) as number | undefined) ?? head?.at ?? null);
     setLastAttempt(((await db.get('meta', 'lastAttempt')) as Attempt | undefined) ?? null);
-    setFavIds(await loadFavorites(db));
+    const favs = await loadFavorites(db);
+    setFavIds(favs && followFavorites(favs, merged));
     const root = tree.find((n) => n.parent === null && n.isFolder);
     const mem = root ? tree.find((n) => n.parent === root.id && n.isMd && n.name === 'MEMORY.md') : undefined;
     const [f, r, m] = await Promise.all([loadFetchTimes(db), loadReplaceTimes(db), mem ? loadContent(db, mem.id) : undefined]);
@@ -318,7 +338,77 @@ export function App() {
       tick((x) => x + 1);
     }
   }, [log, reload, saveAttempt]);
-  const update = useCallback(() => runUpdate(''), [runUpdate]);
+  /**
+   * GitHub needs no login window, so this also runs quietly at start and on return to the app.
+   * Returns the error text, or null. Quiet runs do not complain about a missing connection.
+   */
+  const ghRunning = useRef<Promise<string | null> | null>(null);
+  const runGithub = useCallback((link: GithubLink | null, quiet = false): Promise<string | null> => {
+    if (!link) return Promise.resolve(null);
+    if (ghRunning.current) return ghRunning.current;
+    const mine = session.current;
+    const stop = new AbortController();
+    ghStop.current = stop;
+    setGhBusy(true);
+    const run = (async () => {
+      try {
+        dbRef.current ??= await within(openVault(), LOCAL_MS, null);
+        const db = dbRef.current;
+        if (!db) throw new Error('de opslag op dit toestel reageert niet; sluit de app helemaal en open hem opnieuw');
+        const s = await withWatchdog((signal, ping) => {
+          const step = (m: string) => { ping(m); log(m); };
+          return runGithubSync(createGithub(link.repo, link.token, undefined, { signal, onEvent: step, onActivity: () => ping() }), db, step, Date.now, signal);
+        }, WATCHDOG_MS, stop.signal);
+        log(s.unchanged ? `GitHub: niets nieuws (${s.md} notities)` : `GitHub klaar in ${(s.durationMs / 1000).toFixed(1)} s: ${s.md} notities, ${s.downloaded} opgehaald, -${s.removed}, ${s.calls} verzoeken` + (s.failed ? `, ${s.failed} MISLUKT` : ''));
+        if (session.current !== mine || stop.signal.aborted) return null;
+        if (s.failed) setNotice(describeIncomplete(s.failed));
+        await within(reload(), LOCAL_MS, undefined);
+        return null;
+      } catch (e: any) {
+        if (e?.name === 'SyncStoppedError' || session.current !== mine) return null;
+        const n = e instanceof TypeError ? { kind: 'error' as const, text: 'Geen verbinding met GitHub. Je notities blijven leesbaar.' } : describeSyncError(e);
+        log('FOUT: ' + n.text);
+        if (!quiet || e?.name === 'GithubAuthError' || e?.name === 'GithubAccessError') setNotice(n);
+        // the caller is the key form: say what to do there, not "go to Status"
+        return e?.name === 'GithubAuthError' ? 'GitHub wijst deze sleutel af. Controleer of je hem helemaal hebt gekopieerd.' : n.text;
+      } finally {
+        if (ghStop.current === stop) { ghStop.current = null; ghRunning.current = null; setGhBusy(false); }
+      }
+    })();
+    ghRunning.current = run;
+    return run;
+  }, [log, reload]);
+
+  // The key is only kept once GitHub accepted it.
+  const connectGithub = useCallback(async (l: GithubLink) => {
+    await ghRunning.current;
+    const mine = session.current;
+    const wrong = await runGithub(l);
+    if (session.current !== mine) return null;
+    if (wrong) { setNotice(null); return wrong; }
+    saveGithub(l); setGhLink(l);
+    return null;
+  }, [runGithub]);
+  const disconnectGithub = useCallback(async () => {
+    ghStop.current?.abort(new SyncStoppedError());
+    await ghRunning.current;
+    // Notes first, key last: when the app closes halfway, GitHub is still linked and unlinking can be repeated.
+    // Holding `ghRunning` keeps a quiet sync from writing the notes back meanwhile.
+    const db = dbRef.current;
+    const wipe = (db ? forgetGithub(db) : Promise.resolve()).then(() => null);
+    ghRunning.current = wipe;
+    try { await wipe; } finally { ghRunning.current = null; }
+    dropGithub(); setGhLink(null);
+    await reload();
+    log('GitHub ontkoppeld; notities van GitHub en de sleutel zijn van dit toestel gewist');
+  }, [log, reload]);
+
+  // Both sources at once. Drive goes first in the tap when it needs its login window.
+  const update = useCallback(() => {
+    const link = getGithub();
+    if (!link || usesDrive.current) void runUpdate(''); else setNotice(null);
+    void runGithub(link);
+  }, [runUpdate, runGithub]);
   const firstLogin = useCallback(() => runUpdate('consent'), [runUpdate]);
 
   // Always possible, also while a sync runs or hangs: it stops that sync first (H2a, 15-11: "Uitloggen" stayed blocked).
@@ -326,6 +416,9 @@ export function App() {
     session.current++;
     stopRef.current?.abort(new SyncStoppedError());
     stopRef.current = null;
+    ghStop.current?.abort(new SyncStoppedError());
+    ghStop.current = null; ghRunning.current = null; setGhBusy(false);
+    dropGithub(); setGhLink(null); setGhHead(null); setAlias(new Map());
     revokeToken(); dropToken();
     const db = dbRef.current;
     dbRef.current = null;
@@ -358,8 +451,21 @@ export function App() {
   }, []);
   const startedSync = useRef(false);
   useEffect(() => {
-    if (ready && !startedSync.current && hasValidToken()) { startedSync.current = true; update(); }
-  }, [ready, update]);
+    if (ready && !startedSync.current && hasValidToken()) { startedSync.current = true; void runUpdate(''); }
+  }, [ready, runUpdate]);
+  const lastQuiet = useRef(0);
+  useEffect(() => {
+    if (!ready) return;
+    const quiet = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastQuiet.current < 60_000) return;
+      lastQuiet.current = Date.now();
+      void runGithub(getGithub(), true);
+    };
+    quiet();
+    document.addEventListener('visibilitychange', quiet);
+    addEventListener('online', quiet);
+    return () => { document.removeEventListener('visibilitychange', quiet); removeEventListener('online', quiet); };
+  }, [ready, runGithub]);
 
   /* --- top bar: back button + hide on scroll down, show on a short scroll up --- */
   const [barHidden, setBarHidden] = useState(false);
@@ -390,18 +496,19 @@ export function App() {
 
   /* --- rendering --- */
   const hasData = nodes.length > 0;
-  const expired = !hasValidToken();
+  const expired = usesDrive.current && !hasValidToken();
+  const github = { link: ghLink, head: ghHead, count: nodes.reduce((c, n) => c + (n.isMd && isGithubId(n.id) ? 1 : 0), 0), busy: ghBusy, connect: connectGithub, disconnect: disconnectGithub };
   const rootRoute: Route = { kind: 'folder', id: null };
   const screenFor = (route: Route): ReactNode => {
   let screen: ReactNode;
   if (!ready) screen = <p className="sub">Laden…</p>;
   else if (route.kind === 'sync') {
-    screen = <SyncView nodes={nodes} lastSyncAt={lastSyncAt} lastAttempt={lastAttempt} busy={busy} lines={lines} update={update} login={firstLogin} logout={logout} />;
+    screen = <SyncView nodes={nodes} lastSyncAt={lastSyncAt} lastAttempt={lastAttempt} busy={busy} lines={lines} update={update} login={firstLogin} logout={logout} github={github} />;
   } else if (!hasData) {
     screen = (
       <section>
         <h1>Vault</h1>
-        <p className="sub">Nog geen notities op dit toestel. Log eenmalig in met Google om Life OS binnen te halen; daarna lees je ook zonder internet.</p>
+        <p className="sub">Nog geen notities op dit toestel. Log eenmalig in met Google om Life OS binnen te halen; daarna lees je ook zonder internet. Staat Life OS op GitHub? Koppel dat op Status.</p>
         <button className="btn" onClick={hasValidToken() ? update : firstLogin} disabled={busy}>{busy ? 'Bezig…' : hasValidToken() ? 'Bijwerken' : 'Inloggen met Google'}</button>
         {lines.length > 0 && <pre className="log">{lines.slice(-6).join('\n')}</pre>}
       </section>
@@ -417,13 +524,13 @@ export function App() {
   } else if (route.kind === 'search') {
     screen = <SearchView q={route.q} setQ={setQuery} version={version} byId={byId} noteCount={noteCount} go={go} onRendered={applyFocus} />;
   } else if (route.kind === 'note') {
-    const n = byId.get(route.id);
+    const n = nodeOf(route.id);
     screen = n && n.isMd
-      ? <NoteView key={n.id} node={n} version={version} heading={route.heading} db={dbRef} index={index} byId={byId} go={go} goBack={goBack} onRendered={applyFocus}
+      ? <NoteView key={n.id} node={n} version={version} heading={route.heading} db={dbRef} index={index} byId={byId} go={go} goBack={goBack} onRendered={applyFocus} github={!!ghLink}
           starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} since={since} onSeen={() => seeAll([n.id])} />
       : <Missing go={go} what="Deze notitie" />;
   } else {
-    const folder = route.id ? byId.get(route.id) : rootNode;
+    const folder = route.id ? nodeOf(route.id) : rootNode;
     screen = folder && folder.isFolder
       ? <FolderView key={folder.id} folder={folder} isRoot={folder === rootNode} kids={children.get(folder.id) ?? []} byId={byId} mdCount={mdCount} version={version} db={dbRef} go={go} goBack={goBack} />
       : <Missing go={go} what="Deze map" />;
@@ -435,7 +542,7 @@ export function App() {
   // iPad: the list column keeps the last list you opened (a folder, Thuis, Zoeken, …) next to the note.
   const listRef = useRef<Route | null>(null);
   if (isListRoute(route)) listRef.current = route;
-  const noteParent = route.kind === 'note' ? byId.get(byId.get(route.id)?.parent ?? '') : undefined;
+  const noteParent = route.kind === 'note' ? byId.get(nodeOf(route.id)?.parent ?? '') : undefined;
   const listRoute: Route = listRef.current ?? (noteParent ? { kind: 'folder', id: noteParent.parent ? noteParent.id : null } : { kind: 'home' });
   const listPaneRef = useRef<HTMLElement>(null);
   const readPaneRef = useRef<HTMLElement>(null);
@@ -452,7 +559,7 @@ export function App() {
   });
   useLayoutEffect(() => { if (wide && !(route.kind === 'note' && route.heading)) readPaneRef.current?.scrollTo(0, 0); }, [route.kind, 'id' in route ? route.id : null, wide]);
 
-  const shownNode = route.kind === 'note' || route.kind === 'folder' ? (route.id ? byId.get(route.id) : undefined) : undefined;
+  const shownNode = route.kind === 'note' || route.kind === 'folder' ? (route.id ? nodeOf(route.id) : undefined) : undefined;
   const showBack = ready && (route.kind === 'sync' || route.kind === 'recent' || route.kind === 'changes' || (!!shownNode && shownNode !== rootNode));
   const backTo: Route = route.kind === 'recent' || route.kind === 'changes' || route.kind === 'sync' ? { kind: 'home' }
     : shownNode?.parent && byId.get(shownNode.parent)?.parent ? { kind: 'folder', id: shownNode.parent } : rootRoute;
@@ -477,7 +584,7 @@ export function App() {
   }, [showTabs]);
 
   // Page title per screen, and a polite announcement after a route change (R2-12/13).
-  const title = !ready ? 'Vault' : screenTitle(route, route.kind === 'note' || route.kind === 'folder' ? (route.id ? byId.get(route.id) : rootNode ?? undefined) : undefined, hasData);
+  const title = !ready ? 'Vault' : screenTitle(route, route.kind === 'note' || route.kind === 'folder' ? (route.id ? nodeOf(route.id) : rootNode ?? undefined) : undefined, hasData);
   const [routeSay, setRouteSay] = useState('');
   const firstTitle = useRef(true);
   useEffect(() => {
@@ -513,7 +620,7 @@ export function App() {
         <main id="main" className="readpane" ref={readPaneRef}>
           <div className="panebar">
             <span className="sp" />
-            {!sidebarFixed && <button className="chip accent" onClick={update} disabled={busy} aria-label="Bijwerken vanuit Google Drive">{busy ? 'Bezig…' : expired ? 'Bijwerken ⟳' : 'Bijwerken'}</button>}
+            {!sidebarFixed && <button className="chip accent" onClick={update} disabled={busy} aria-label="Notities bijwerken">{busy ? 'Bezig…' : expired ? 'Bijwerken ⟳' : 'Bijwerken'}</button>}
             <button className="chip" onClick={() => go({ kind: 'sync' })} aria-label="Sync-status en log">Status</button>
           </div>
           {notice && <Notice notice={notice} busy={busy} retry={update} dismiss={() => setNotice(null)} />}
@@ -534,7 +641,7 @@ export function App() {
           ? <BackButton onClick={() => goBack(backTo)} />
           : <button className="chip" onClick={() => go({ kind: 'home' })} aria-label="Naar Thuis">Vault</button>}
         <span className="sp" />
-        {hasData && <button className="chip accent" onClick={update} disabled={busy} aria-label="Bijwerken vanuit Google Drive">{busy ? 'Bezig…' : expired ? 'Bijwerken ⟳' : 'Bijwerken'}</button>}
+        {hasData && <button className="chip accent" onClick={update} disabled={busy} aria-label="Notities bijwerken">{busy ? 'Bezig…' : expired ? 'Bijwerken ⟳' : 'Bijwerken'}</button>}
         <button className="chip" onClick={() => go({ kind: 'sync' })} aria-label="Sync-status en log">Status</button>
         </div>
       </header>

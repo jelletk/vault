@@ -3,7 +3,7 @@
 import MarkdownIt from 'markdown-it';
 import taskLists from 'markdown-it-task-lists';
 import { resolveCodePath, resolveRelativeLink, resolveWikilink, type LinkIndex } from './sync/links';
-import { driveUrl } from './nav';
+import { externalUrl } from './nav';
 
 export interface RenderEnv {
   fromPath: string;
@@ -73,7 +73,7 @@ md.renderer.rules.wikilink = (tokens, i, _o, env: any) => {
   const label = t.alias ?? (t.heading ? `${shown} › ${t.heading}` : shown);
   if (!t.node) return `<a class="broken" title="niet gevonden">${esc(label)}</a>`;
   if (t.node.isMd) return `<a class="wl" href="${noteHref(t.node.id, t.heading)}" data-nav="1">${esc(label)}</a>`;
-  return `<a class="wl ext" href="${esc(driveUrl(t.node.id))}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+  return `<a class="wl ext" href="${esc(externalUrl(t.node.id))}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
 };
 
 // --- normal links: external, anchors, relative paths ---
@@ -98,7 +98,7 @@ md.renderer.rules.link_open = (tokens, i, _o, env: any) => {
     if (frag) { try { heading = decodeURIComponent(frag); } catch { heading = frag; } }
     return `<a class="wl" href="${noteHref(node.id, heading)}" data-nav="1">`;
   }
-  return `<a class="wl ext" href="${esc(driveUrl(node.id))}" target="_blank" rel="noopener noreferrer">`;
+  return `<a class="wl ext" href="${esc(externalUrl(node.id))}" target="_blank" rel="noopener noreferrer">`;
 };
 
 // A note path in backticks (`02 Areas/Werk/MEMORY.md`) opens that note, unless it already sits inside a link.
