@@ -17,6 +17,8 @@ import { parseRoute, screenTitle, splitPrefix, tabOf, urlFor, type Route, type T
 import { defaultFavorites, favoriteNotes, loadFavorites, recentNotes, saveFavorites, toggleFavorite } from './lists';
 import { AccountIcon, StarIcon, SyncIcon } from './ui';
 import { TopBar } from './TopBar';
+import { endTransition, play, snapshot, type Move, type Snapshot } from './transition';
+import { useBarFollow } from './useBarFollow';
 import { Missing, Notice, type Attempt } from './screens/parts';
 import { FolderView } from './screens/FolderView';
 import { NoteView, scrollBehavior } from './screens/NoteView';
@@ -182,7 +184,13 @@ export function App() {
   // something, the card or row you came from after going back. null = leave focus alone (startup).
   const focusReq = useRef<{ itemId?: string } | null>(null);
   const nameRef = useRef(''); // what the current screen is called
-  const go = useCallback((r: Route, replace = false) => {
+  const pending = useRef<{ move: Move; snap: Snapshot | null } | null>(null);
+  /** Remembers how to animate the next route change; the copy of the old screen has to be made now. */
+  const prepare = useCallback((move: Move) => {
+    pending.current = { move: wideRef.current ? 'fade' : move, snap: wideRef.current || move === 'fade' ? null : snapshot(document.getElementById('main')) };
+  }, []);
+  const go = useCallback((r: Route, replace = false, move: Move = 'push') => {
+    if (!replace) prepare(move);
     const depth = (history.state?.depth ?? 0) + (replace ? 0 : 1);
     // remember the item being opened, so going back can return focus to it
     if (!replace) history.replaceState({ ...history.state, y: window.scrollY, from: 'id' in r ? r.id : null }, '');
@@ -190,7 +198,7 @@ export function App() {
     popped.current = false;
     focusReq.current = {};
     setRoute(r);
-  }, []);
+  }, [prepare]);
 
   /** Tries to apply a pending focus request; called after every render and when a note has rendered. */
   const applyFocus = useCallback(() => {
@@ -211,6 +219,8 @@ export function App() {
 
   useEffect(() => {
     const onPop = () => {
+      // Not from our own back button: the iOS swipe (or browser button) has animated already.
+      if (pending.current?.move !== 'pop') { pending.current = null; endTransition(); }
       popped.current = true;
       focusReq.current = { itemId: history.state?.from ?? undefined };
       setRoute(parseRoute(location.pathname, location.hash, location.search));
@@ -221,16 +231,18 @@ export function App() {
 
   useLayoutEffect(() => {
     if (!ready) return;
-    if (route.kind === 'note' && route.heading) {
-      // the note renders asynchronously; NoteView scrolls to the heading itself once it is there
-      return;
-    }
-    window.scrollTo(0, popped.current ? (history.state?.y ?? 0) : 0);
+    const next = pending.current;
+    pending.current = null;
+    // with a heading in the route, NoteView scrolls there itself once the note has rendered
+    if (!(route.kind === 'note' && route.heading)) window.scrollTo(0, popped.current ? (history.state?.y ?? 0) : 0);
+    const main = document.getElementById('main');
+    if (next && main) play(next.move, main, next.snap);
   }, [route, ready]);
 
   const goBack = useCallback((fallback: Route) => {
+    prepare('pop');
     if ((history.state?.depth ?? 0) > 0) history.back(); else go(fallback, true);
-  }, [go]);
+  }, [go, prepare]);
 
   /* --- data --- */
   // "Sinds je vorige bezoek" (4C): a new visit starts when the app opens or returns after VISIT_GAP_MS away.
@@ -610,9 +622,10 @@ export function App() {
   const onTab = (t: Tab) => {
     const r: Route = t === 'home' ? { kind: 'home' } : t === 'folders' ? rootRoute : { kind: 'search', q: lastQuery.current };
     if (urlFor(r) === location.pathname + location.search) { window.scrollTo({ top: 0, behavior: scrollBehavior() }); return; }
-    go(r);
+    go(r, false, 'fade');
   };
   const showTabs = ready && hasData;
+  useBarFollow(showTabs && !wide && route.kind === 'note');
   const tabsRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const el = tabsRef.current;

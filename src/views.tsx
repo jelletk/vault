@@ -307,14 +307,15 @@ export function Backlinks({ id, version, byId, go }: { id: string; version: numb
 /* ---------------- tab bar ---------------- */
 
 export function TabBar({ tab, onTab, barRef }: { tab: Tab; onTab: (t: Tab) => void; barRef: React.Ref<HTMLElement> }) {
-  const items: [Tab, string, ReactNode][] = [['home', 'Thuis', <HomeIcon />], ['folders', 'Mappen', <FolderIcon size={22} />], ['search', 'Zoeken', <SearchIcon />]];
+  const items: [Tab, string, ReactNode][] = [['home', 'Thuis', <HomeIcon />], ['folders', 'Mappen', <FolderIcon size={22} />]];
   return (
     <nav className="tabs" aria-label="Hoofdnavigatie" ref={barRef}>
-      <div className="in">
+      <div className="capsule glass">
         {items.map(([t, label, icon]) => (
           <button key={t} onClick={() => onTab(t)} aria-current={tab === t ? 'page' : undefined}>{icon}<span>{label}</span></button>
         ))}
       </div>
+      <button className="orb glass" onClick={() => onTab('search')} aria-current={tab === 'search' ? 'page' : undefined} aria-label="Zoeken"><SearchIcon size={24} /></button>
     </nav>
   );
 }
