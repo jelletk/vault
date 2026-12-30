@@ -14,6 +14,8 @@ import { Backlinks } from '../views';
 
 /* ---------------- note ---------------- */
 
+export interface Heading { id: string; text: string; level: number }
+
 interface NoteProps {
   node: TreeNode; version: number; heading: string | null; db: { current: IDBPDatabase | null }; index: ReturnType<typeof buildLinkIndex>;
   byId: Map<string, TreeNode>; go: (r: Route, replace?: boolean) => void; goBack: (fallback: Route) => void; onRendered: () => void;
@@ -22,6 +24,8 @@ interface NoteProps {
   starred: boolean; onStar: () => void;
   /** On the phone the star sits in the top bar, not above the note. */
   starHere: boolean; update: () => void; busy: boolean;
+  /** The section headings of the rendered note, for "Inhoud". */
+  onHeadings: (list: Heading[]) => void;
   /** 4B: start of the current visit (fallback baseline), and "Gezien" for this note */
   since: number | undefined; onSeen: () => Promise<void>;
 }
@@ -29,7 +33,7 @@ interface NoteProps {
 /** 'smooth' unless the system asks for reduced motion, like the CSS does (R2-15). */
 export const scrollBehavior = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
-export function NoteView({ node, version, heading, db, index, byId, go, onRendered, github, starred, onStar, starHere, update, busy, since, onSeen }: NoteProps) {
+export function NoteView({ node, version, heading, db, index, byId, go, onRendered, github, starred, onStar, starHere, update, busy, onHeadings, since, onSeen }: NoteProps) {
   // undefined = loading, null = not downloaded. Re-read on every new data version, so an open note shows
   // the synced text; the date shown is the date of that text, not of the newest tree entry (R2-1).
   const [rec, setRec] = useState<ContentRecord | null | undefined>(undefined);
@@ -66,6 +70,12 @@ export function NoteView({ node, version, heading, db, index, byId, go, onRender
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parsed, heading, rec === undefined]);
 
+
+  useEffect(() => {
+    const found = Array.from(articleRef.current?.querySelectorAll<HTMLElement>('.md h2, .md h3') ?? []);
+    onHeadings(found.filter((h) => h.id).map((h) => ({ id: h.id, text: h.textContent ?? '', level: h.tagName === 'H2' ? 2 : 3 })));
+    return () => onHeadings([]);
+  }, [parsed, onHeadings]);
 
   function onClick(e: MouseEvent<HTMLElement>) {
     const a = (e.target as HTMLElement).closest('a');

@@ -13,21 +13,24 @@ import { createGithub } from './sync/github';
 import { GH_HEAD, forgetGithub, runGithubSync, type GithubHead } from './sync/githubSync';
 import { followFavorites, isGithubId } from './sync/source';
 import type { SyncStats, TreeNode } from './sync/types';
-import { parseRoute, screenTitle, splitPrefix, tabOf, urlFor, type Route, type Tab } from './nav';
+import { noteTitle, parseRoute, screenTitle, splitPrefix, tabOf, urlFor, type Route, type Tab } from './nav';
 import { defaultFavorites, favoriteNotes, loadFavorites, recentNotes, saveFavorites, toggleFavorite } from './lists';
-import { AccountIcon, StarIcon, SyncIcon } from './ui';
+import { AccountIcon, Chevron, FolderIcon, ListIcon, SeenIcon, StarIcon, SyncIcon } from './ui';
 import { TopBar } from './TopBar';
 import { endTransition, play, snapshot, type Move, type Snapshot } from './transition';
 import { useBarFollow } from './useBarFollow';
 import { Missing, Notice, type Attempt } from './screens/parts';
 import { FolderView } from './screens/FolderView';
-import { NoteView, scrollBehavior } from './screens/NoteView';
+import { NoteView, scrollBehavior, type Heading } from './screens/NoteView';
+import { Sheet } from './Sheet';
+import { Drawer } from './Drawer';
+import { useNoteActions } from './longPress';
 import { SyncView } from './screens/SyncView';
 import { EmptyNote, MenuIcon, SIDEBAR_QUERY, Sidebar, WIDE_QUERY, isListRoute, useMedia } from './wide';
 import { maxFor, type Layout } from './columns';
 import { Divider } from './Divider';
 import { useColumns } from './useColumns';
-import { ChangesView, FavoritesView, HomeView, RecentView, SearchView, TabBar, dropSearch, type HomeData } from './views';
+import { ChangesView, FavoritesView, HomeView, RecentView, SearchView, TabBar, dropSearch, whereOf, type HomeData } from './views';
 import { changeCounts, loadSeenTimes, markSeen, restoreSeen, type SeenSnapshot } from './seen';
 import { SyncPill, Toast, type Pill, type Progress, type ToastData } from './Float';
 import { changedNotes, loadFetchTimes, loadReplaceTimes, loadVisit, nextVisit, parseActiveProjects, resolveProjects, saveVisit } from './home';
@@ -97,6 +100,11 @@ export function App() {
   const toastId = useRef(0);
   const say = useCallback((text: string, undo?: () => void) => setToast({ id: ++toastId.current, text, undo }), []);
   const dismissToast = useCallback(() => setToast(null), []);
+  // sheets: the actions of a held note row, and the headings of the open note
+  const [actionsFor, setActionsFor] = useState<string | null>(null);
+  const [headings, setHeadings] = useState<Heading[]>([]);
+  const [tocOpen, setTocOpen] = useState(false);
+  useNoteActions(setActionsFor);
   const [lastAttempt, setLastAttempt] = useState<Attempt | null>(null);
   const [lines, setLines] = useState<string[]>([]);
   const [route, setRoute] = useState<Route>(() => parseRoute(location.pathname, location.hash, location.search));
@@ -222,6 +230,7 @@ export function App() {
       // Not from our own back button: the iOS swipe (or browser button) has animated already.
       if (pending.current?.move !== 'pop') { pending.current = null; endTransition(); }
       popped.current = true;
+      setActionsFor(null); setTocOpen(false);
       focusReq.current = { itemId: history.state?.from ?? undefined };
       setRoute(parseRoute(location.pathname, location.hash, location.search));
     };
@@ -484,7 +493,7 @@ export function App() {
     setNodes([]); setLastSyncAt(null); setLastAttempt(null); setNotice(null); setFavIds(undefined);
     setFetched(new Map()); setReplaced(new Map()); setMemoryText(null); setSince(undefined); setSeenAt(new Map()); setCounts(new Map());
     dropSearch(); lastQuery.current = '';
-    outcome.current = { fetched: 0, failed: true, asked: false }; setResult(null); setToast(null);
+    outcome.current = { fetched: 0, failed: true, asked: false }; setResult(null); setToast(null); setActionsFor(null); setTocOpen(false);
     busyRef.current = false; setBusy(false);
     const wiped = await wipeAll(db);
     log(wiped ? 'uitgelogd; lokale notities en caches gewist' : 'uitgelogd; het wissen van de opslag wordt bij de volgende start afgemaakt');
@@ -540,7 +549,6 @@ export function App() {
 
   /* --- rendering --- */
   const pill: Pill = busy && (outcome.current.asked || !!progress?.total) ? { kind: 'busy', progress } : result ? { kind: 'done', text: result } : null;
-  const floats = <><SyncPill pill={pill} /><Toast toast={toast} dismiss={dismissToast} /></>;
   const hasData = nodes.length > 0;
   const expired = usesDrive.current && !hasValidToken();
   const github = { link: ghLink, head: ghHead, count: nodes.reduce((c, n) => c + (n.isMd && isGithubId(n.id) ? 1 : 0), 0), busy: ghBusy, connect: connectGithub, disconnect: disconnectGithub };
@@ -573,7 +581,7 @@ export function App() {
     const n = nodeOf(route.id);
     screen = n && n.isMd
       ? <NoteView key={n.id} node={n} version={version} heading={route.heading} db={dbRef} index={index} byId={byId} go={go} goBack={goBack} onRendered={applyFocus} github={!!ghLink}
-          starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} starHere={wide} update={update} busy={busy} since={since} onSeen={async () => { await seeAll([n.id]); }} />
+          starred={favList.includes(n.id)} onStar={() => toggleFav(n.id)} starHere={wide} update={update} busy={busy} onHeadings={setHeadings} since={since} onSeen={async () => { await seeAll([n.id]); }} />
       : <Missing go={go} what="Deze notitie" />;
   } else {
     const folder = route.id ? nodeOf(route.id) : rootNode;
@@ -584,6 +592,30 @@ export function App() {
   return screen;
   };
   const screen = screenFor(route);
+
+  const held = actionsFor ? nodeOf(actionsFor) : undefined;
+  const heldFav = !!held && favList.includes(held.id);
+  const actions = held && (
+    <Sheet key={held.id} title={noteTitle(held)} sub={whereOf(held)} onClose={() => setActionsFor(null)}>
+      {(close) => (
+        <div className="list">
+          <button className="crow act" onClick={() => close(() => { toggleFav(held.id); say(heldFav ? 'Uit favorieten gehaald' : 'Favoriet toegevoegd'); })}>
+            <StarIcon on={heldFav} /><b>{heldFav ? 'Uit favorieten' : 'Favoriet maken'}</b>
+          </button>
+          {home.changes.some((c) => c.node.id === held.id) && (
+            <button className="crow act" onClick={() => close(() => { void seeAllUndoable([held.id]); })}><SeenIcon /><b>Als gezien markeren</b></button>
+          )}
+          <button className="crow act" onClick={() => close(() => go({ kind: 'folder', id: held.parent && byId.get(held.parent)?.parent ? held.parent : null }))}>
+            <FolderIcon size={22} /><b>Toon in map</b>
+          </button>
+          <button className="crow act" onClick={() => close(() => { navigator.clipboard.writeText(held.path).then(() => say('Pad gekopieerd'), () => say('Kopiëren lukte niet')); })}>
+            <ListIcon /><b>Kopieer pad</b>
+          </button>
+        </div>
+      )}
+    </Sheet>
+  );
+  const floats = <><SyncPill pill={pill} /><Toast toast={toast} dismiss={dismissToast} />{actions}</>;
 
   // iPad: the list column keeps the last list you opened (a folder, Thuis, Zoeken, …) next to the note.
   const listRef = useRef<Route | null>(null);
@@ -655,12 +687,14 @@ export function App() {
     return (
       <div className={'wideapp' + (sidebarFixed ? ' fixed' : ' overlay') + (menuOpen ? ' open' : '')}
         style={{ '--side-w': columns.widths.side + 'px', '--list-w': columns.widths.list + 'px' } as CSSProperties}>
-        {(sidebarFixed || menuOpen) && (
-          <Sidebar route={route} listRoute={listRoute} go={go} root={rootNode} children={children} byId={byId} mdCount={mdCount}
-            favoriteCount={favorites.length} changeCount={home.changes.length} noteCount={noteCount}
-            lastSyncAt={lastSyncAt} busy={busy} expired={expired} update={update} openSearch={openSearch} />
-        )}
-        {!sidebarFixed && menuOpen && <div className="scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
+        {(() => {
+          const sidebar = (
+            <Sidebar route={route} listRoute={listRoute} go={(r, replace) => go(r, replace, 'fade')} root={rootNode} children={children} byId={byId} mdCount={mdCount}
+              favoriteCount={favorites.length} changeCount={home.changes.length} noteCount={noteCount}
+              lastSyncAt={lastSyncAt} busy={busy} expired={expired} update={update} openSearch={openSearch} />
+          );
+          return sidebarFixed ? sidebar : <Drawer open={menuOpen} onClose={() => setMenuOpen(false)}>{sidebar}</Drawer>;
+        })()}
         {sidebarFixed && <Divider col="side" label="Breedte van de zijbalk" width={columns.widths.side} max={maxFor('side', layout, columns.widths, columns.viewport)} set={columns.set} />}
         <section id="listpane" className="listpane" aria-label="Lijst" ref={listPaneRef}>
           {!sidebarFixed && (
@@ -702,6 +736,22 @@ export function App() {
       {notice && ready && <Notice notice={notice} busy={busy} retry={update} dismiss={() => setNotice(null)} />}
       <main id="main">{screen}</main>
       {showTabs && <TabBar tab={tab} onTab={onTab} barRef={tabsRef} />}
+      {showTabs && route.kind === 'note' && headings.length > 1 && (
+        <button className="fab glass" onClick={() => setTocOpen(true)} aria-haspopup="dialog"><ListIcon />Inhoud</button>
+      )}
+      {tocOpen && (
+        <Sheet title="Inhoud" sub={screenName} onClose={() => setTocOpen(false)}>
+          {(close) => (
+            <div className="list">
+              {headings.map((h) => (
+                <button key={h.id} className={'crow toc l' + h.level} onClick={() => close(() => document.getElementById(h.id)?.scrollIntoView({ behavior: scrollBehavior() }))}>
+                  <span className="ct">{h.text}</span><Chevron />
+                </button>
+              ))}
+            </div>
+          )}
+        </Sheet>
+      )}
       {floats}
       <div className="sr" aria-live="polite" aria-atomic="true">{routeSay}</div>
       <div className="sr" role="status" aria-atomic="true">{syncSay}</div>

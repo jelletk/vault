@@ -6,6 +6,12 @@ import { project, rubberband, spring, velocityTracker, type Spring } from './mot
 
 const MAX_VELOCITY = 5000; // px/s; above this a jittery last sample would fling the sheet
 
+/** The app behind an open sheet is out of reach, also for VoiceOver. */
+function setInert(on: boolean) {
+  const root = document.getElementById('root');
+  if (root) root.inert = on;
+}
+
 /** Closes the sheet; `then` runs at once, the sheet leaves on its own. */
 export type CloseSheet = (then?: () => void) => void;
 
@@ -35,10 +41,11 @@ export function Sheet({ title, sub, onClose, children }: {
   const leave = (velocity = 0) => {
     if (closing.current) return;
     closing.current = true;
+    setInert(false); // whatever the choice opens can take focus right away
     if (scrim.current) scrim.current.style.pointerEvents = 'none';
     settle(height(), velocity, 1, () => done.current());
   };
-  const close: CloseSheet = (then) => { then?.(); leave(); };
+  const close: CloseSheet = (then) => { leave(); then?.(); };
 
   useLayoutEffect(() => {
     show(height());
@@ -50,15 +57,14 @@ export function Sheet({ title, sub, onClose, children }: {
   // While open: the app behind is out of reach (also for VoiceOver), Escape closes, focus goes back after.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    const root = document.getElementById('root');
-    if (root) root.inert = true;
+    setInert(true);
     panel.current?.querySelector<HTMLElement>('.sheetbody button, .sheetbody a')?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); leave(); } };
     addEventListener('keydown', onKey, true);
     return () => {
       removeEventListener('keydown', onKey, true);
-      if (root) root.inert = false;
-      if (before?.isConnected) before.focus({ preventScroll: true });
+      setInert(false);
+      if (before?.isConnected && document.activeElement === document.body) before.focus({ preventScroll: true });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -67,6 +73,7 @@ export function Sheet({ title, sub, onClose, children }: {
     e.currentTarget.setPointerCapture(e.pointerId);
     running.current?.stop(); // catch it from where it is on screen
     closing.current = false;
+    setInert(true);
     if (scrim.current) scrim.current.style.pointerEvents = '';
     speed.current.reset();
     speed.current.add(e.clientY, e.timeStamp);
