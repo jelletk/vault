@@ -20,7 +20,7 @@ export function dropGithub() {
 
 /** Returns what is wrong with the input, or null. Classic tokens (ghp_) reach every repo, so they are refused. */
 export function checkGithub(repo: string, token: string): string | null {
-  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) return 'Schrijf de repo als eigenaar/naam, bijvoorbeeld jelletk/life-os-proef.';
+  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) return 'Schrijf de repo als eigenaar/naam, bijvoorbeeld jelletk/life-os.';
   if (/^(ghp|gho|ghu|ghs|ghr)_/.test(token)) return 'Deze sleutel kan bij meer dan één repo. Maak een fine-grained sleutel; die begint met github_pat_.';
   if (!/^github_pat_[A-Za-z0-9_]+$/.test(token)) return 'Dit is geen fine-grained sleutel. Die begint met github_pat_.';
   return null;

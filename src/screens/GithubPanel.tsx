@@ -4,7 +4,7 @@ import { checkGithub, type GithubLink } from '../github';
 import type { GithubHead } from '../sync/githubSync';
 import { TRIAL_FOLDER } from '../sync/source';
 
-const DEFAULT_REPO = 'jelletk/life-os-proef';
+const DEFAULT_REPO = 'jelletk/life-os';
 const KEY_URL = 'https://github.com/settings/personal-access-tokens/new?name=vault-proef&contents=read&expires_in=90';
 
 export interface GithubProps {
