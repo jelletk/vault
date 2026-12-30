@@ -77,7 +77,7 @@ export function Drawer({ open, onClose, children }: { open: boolean; onClose: ()
 
   return <>
     <div className="scrim" ref={scrim} onClick={onClose} aria-hidden="true" />
-    <div className="drawer" ref={panel} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClickCapture={click}>
+    <div className="drawer" ref={panel} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onClickCapture={click} onDragStart={(e) => e.preventDefault()}>
       {children}
     </div>
   </>;

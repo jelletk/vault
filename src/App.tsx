@@ -389,7 +389,7 @@ export function App() {
       await saveAttempt({ at, ok: true, text: stats.failedDownloads ? describeIncomplete(stats.failedDownloads).text : '' });
       await within(reload(), LOCAL_MS, undefined);
     } catch (e: any) {
-      outcome.current.failed = true;
+      if (session.current === mine) outcome.current.failed = true; // after signing out this run is nobody's
       if (e?.name === 'SyncStoppedError' || session.current !== mine) { log('sync gestopt'); setSyncSay('Bijwerken gestopt.'); return; }
       setSyncSay(''); // the notice card itself is the live message
       const n = describeSyncError(e);
@@ -432,7 +432,7 @@ export function App() {
         await within(reload(), LOCAL_MS, undefined);
         return null;
       } catch (e: any) {
-        outcome.current.failed = true;
+        if (session.current === mine) outcome.current.failed = true;
         if (e?.name === 'SyncStoppedError' || session.current !== mine) return null;
         const n = e instanceof TypeError ? { kind: 'error' as const, text: 'Geen verbinding met GitHub. Je notities blijven leesbaar.' } : describeSyncError(e);
         log('FOUT: ' + n.text);
